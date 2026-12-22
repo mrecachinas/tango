@@ -621,6 +621,96 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("a second n while a page loads doesn't mislabel it", func(t *testing.T) {
+		e.openColl("big")
+		e.onUI(func() { documents.NextPage(); documents.NextPage() })
+		e.idle()
+		v := e.snap()
+		if i, _ := mjson.Get(v.CurrentDocs[0], "i"); v.CurrentPage != 1 || i != int32(state.PageSize) {
+			t.Errorf("page %d starts at i=%v", v.CurrentPage, i)
+		}
+	})
+
+	t.Run("a failed page load stays on the loaded page", func(t *testing.T) {
+		e.openColl("big")
+		e.query(`{$expr: {$gte: ["$i", 0]}}`)
+		var page int
+		e.onUI(func() {
+			s.CurrentFilter = bson.D{{Key: "$bad", Value: 1}}
+			documents.NextPage()
+		})
+		e.waitFor("error", func() bool { return s.View == "detail" })
+		e.onUI(func() { page = s.CurrentPage })
+		if page != 0 {
+			t.Errorf("CurrentPage = %d after the load failed", page)
+		}
+	})
+
+	t.Run("a late result doesn't replace what the user opened since", func(t *testing.T) {
+		e.openColl("a")
+		slow := `{$match: {$expr: {$function: {body: "function(){sleep(200);return true}", args: [], lang: "js"}}}}`
+		e.onUI(func() { query.ExecuteQuery(`db.b.aggregate([` + slow + `])`) })
+		e.openColl("live")
+		if v := e.snap(); v.CurrentColl != "live" || v.DocsNS.Coll != "live" {
+			t.Errorf("current %s, showing %s", v.CurrentColl, v.DocsNS)
+		}
+		e.query(`db.b.aggregate([` + slow + `])`)
+		if v := e.snap(); v.DocsNS.Coll != "b" {
+			t.Errorf("result of the latest query not shown: %s", v.DocsNS)
+		}
+	})
+
+	t.Run("a failing live query doesn't take over the view", func(t *testing.T) {
+		e.openColl("a")
+		e.onUI(func() {
+			s.CurrentFilter = bson.D{{Key: "$bad", Value: 1}}
+			s.LiveInterval = 100 * time.Millisecond
+			documents.StartLiveMode()
+		})
+		e.waitFor("error", func() bool { flash, isErr, _ := state.Status(); return isErr && strings.Contains(flash, "$bad") })
+		var view string
+		e.onUI(func() { view = s.View; documents.StopLiveMode() })
+		if view != "list" {
+			t.Errorf("view = %q", view)
+		}
+		e.idle()
+	})
+
+	t.Run("esc on another database's collection switches to that database", func(t *testing.T) {
+		ctx := context.Background()
+		other := e.client.Database(e.dbName + "_other")
+		if _, err := other.Collection("zzz").InsertOne(ctx, bson.D{{Key: "x", Value: 1}}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = other.Drop(ctx) }()
+		e.onUI(func() { documents.LoadDatabases(nil) })
+		e.idle()
+		for _, name := range []string{other.Name(), e.dbName} {
+			e.onUI(func() { documents.SelectDatabase(name, nil) })
+			e.idle()
+		}
+		e.onUI(func() { s.Focus, s.SelectedDB, s.SelectedColl = "sidebar", other.Name(), "zzz" })
+		e.key("esc", 0)
+		e.idle()
+		names := func() (out []string) {
+			e.onUI(func() {
+				for _, c := range s.AllCollItems {
+					out = append(out, c.Name)
+				}
+			})
+			return out
+		}
+		if got := names(); s.CurrentDB != other.Name() || len(got) != 1 || got[0] != "zzz" {
+			t.Errorf("current %s lists %v", s.CurrentDB, got)
+		}
+		e.key("esc", 0)
+		if got := names(); s.CurrentDB != "" || len(got) != 0 {
+			t.Errorf("after leaving the database: current %q lists %v", s.CurrentDB, got)
+		}
+		e.onUI(func() { documents.SelectDatabase(e.dbName, nil) })
+		e.idle()
+	})
+
 	t.Run("skip paging over mixed _id types sees every document", func(t *testing.T) {
 		e.openColl("mixed")
 		e.query(`{v: {$gte: 0}}`)

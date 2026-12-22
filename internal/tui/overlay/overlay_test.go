@@ -120,7 +120,7 @@ func TestDialogDimensionsAndLayout(t *testing.T) {
 	if !strings.Contains(confirm.View(), "38;2;255;107;107") {
 		t.Fatal("destructive dialog border must use Err")
 	}
-	typed = NewTypeConfirm("drop", "Drop collection 'sample_app.orders'? This cannot be undone!", "orders")
+	typed = NewTypeConfirm("drop-collection", "Drop collection 'sample_app.orders'? This cannot be undone!", "orders")
 	typed.SetSize(150, 38)
 	view = ansi.Strip(typed.View())
 	if !strings.Contains(view, "Drop collection") || !strings.Contains(view, "Type orders to confirm") ||
@@ -284,5 +284,24 @@ func TestHelpLongKeysAndGhostInput(t *testing.T) {
 	placed := strings.Split(ansi.Strip(Place(base, m.View(), 150, 38)), "\n")
 	if strings.Contains(placed[0], "╭") || strings.Contains(placed[1], "╭") {
 		t.Fatal("help collided with the screen's top border")
+	}
+}
+
+func TestConfirmationTitleIgnoresNamesInQuestion(t *testing.T) {
+	for _, tc := range []struct{ id, question, title, key string }{
+		{"delete", "Delete this document from shop.dropoffs?", "Delete document", "y delete"},
+		{"delete-many", "Delete 3 selected documents from shop.database_index?", "Delete documents", "y delete"},
+		{"drop-index", "Drop index 'a_1' on shop.database_events?", "Drop index", "y drop"},
+		{"killop", "Kill operation 12?", "Kill operation", "y kill"},
+	} {
+		view := ansi.Strip(NewConfirm(tc.id, tc.question).View())
+		title := strings.Trim(strings.Split(view, "\n")[1], " │")
+		if title != tc.title || !strings.Contains(view, tc.key) {
+			t.Errorf("%s: title %q, want %q:\n%s", tc.id, title, tc.title, view)
+		}
+	}
+	view := ansi.Strip(NewTypeConfirm("drop-collection", "Drop collection 'shop.search_index'?", "search_index").View())
+	if title := strings.Trim(strings.Split(view, "\n")[1], " │"); title != "Drop collection" {
+		t.Errorf("typed title = %q", title)
 	}
 }

@@ -46,3 +46,19 @@ func AsyncTimeout(loading string, timeout time.Duration, work func(ctx context.C
 		})
 	}()
 }
+
+// AsyncOpen is AsyncTimeout for work whose result takes over the content
+// pane. If the user opens something else first, the result is not shown.
+func AsyncOpen(loading string, timeout time.Duration, work func(ctx context.Context) func()) {
+	superseded := BeginOpen()
+	AsyncTimeout(loading, timeout, func(ctx context.Context) func() {
+		apply := work(ctx)
+		return func() {
+			if superseded() {
+				FlashStatus(loading + " finished after you moved on; result not shown")
+			} else if apply != nil {
+				apply()
+			}
+		}
+	})
+}

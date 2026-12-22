@@ -2,6 +2,8 @@ package query
 
 import (
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -113,6 +115,18 @@ func TestAutocompletePreservesNames(t *testing.T) {
 	}
 	if raw := SuggestionText(got[0]); raw != "db.we[ird]." {
 		t.Errorf("raw = %q", raw)
+	}
+}
+
+func TestKillopSuggestionsAreSorted(t *testing.T) {
+	state.S = &state.AppState{StatsOps: map[string]interface{}{}}
+	want := make([]string, 9)
+	for i := range want {
+		id := strconv.Itoa(i + 1)
+		state.S.StatsOps[id], want[i] = i, ":killop "+id
+	}
+	if got := GetAutocompleteSuggestions(":killop "); !slices.Equal(got, want) {
+		t.Errorf("suggestions = %q", got)
 	}
 }
 

@@ -202,7 +202,7 @@ func runParsed(q shellQuery) error {
 		if len(proj) > 0 {
 			opts.SetProjection(proj)
 		}
-		state.AsyncTimeout("Executing findOne", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Executing findOne", timeout, func(ctx context.Context) func() {
 			var doc bson.D
 			err := coll.FindOne(ctx, filter, opts).Decode(&doc)
 			return func() {
@@ -230,7 +230,7 @@ func runParsed(q shellQuery) error {
 		if filter == nil {
 			filter = bson.D{}
 		}
-		state.AsyncTimeout("Counting", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Counting", timeout, func(ctx context.Context) func() {
 			n, err := coll.CountDocuments(ctx, filter)
 			return func() {
 				if err != nil {
@@ -245,7 +245,7 @@ func runParsed(q shellQuery) error {
 		if err := maxArgs(q, 0); err != nil {
 			return err
 		}
-		state.AsyncTimeout("Counting", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Counting", timeout, func(ctx context.Context) func() {
 			n, err := coll.EstimatedDocumentCount(ctx)
 			return func() {
 				if err != nil {
@@ -289,15 +289,15 @@ func runParsed(q shellQuery) error {
 		if writes && !state.CheckWrite(state.ActInsert, target) {
 			return nil
 		}
-		state.AsyncTimeout("Running aggregation", timeout, func(ctx context.Context) func() {
+		if writes {
+			runWritingPipeline(coll, pipeline, opts, target, timeout)
+			return nil
+		}
+		state.AsyncOpen("Running aggregation", timeout, func(ctx context.Context) func() {
 			docs, capped, err := aggregate(ctx, coll, pipeline, opts)
 			return func() {
 				if err != nil {
 					state.ShowError("aggregate error: " + err.Error())
-					return
-				}
-				if writes {
-					state.ShowMessage(" aggregate ", "Pipeline wrote its output to "+target.String())
 					return
 				}
 				if len(docs) == 0 {
@@ -330,7 +330,7 @@ func runParsed(q shellQuery) error {
 		if filter == nil {
 			filter = bson.D{}
 		}
-		state.AsyncTimeout("Running distinct", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Running distinct", timeout, func(ctx context.Context) func() {
 			values, err := coll.Distinct(ctx, field, filter)
 			return func() {
 				if err != nil {
@@ -353,6 +353,28 @@ func runParsed(q shellQuery) error {
 		return fmt.Errorf("unsupported method: %s\n\nSupported: find, findOne, count, countDocuments, estimatedDocumentCount, aggregate, distinct", q.Method)
 	}
 	return nil
+}
+
+// runWritingPipeline runs a pipeline ending in $out or $merge. Its outcome is
+// always reported, in the status bar if the user has opened something else.
+func runWritingPipeline(coll *mongo.Collection, p mongo.Pipeline, opts *options.AggregateOptions, target state.Namespace, timeout time.Duration) {
+	superseded := state.BeginOpen()
+	state.AsyncTimeout("Running aggregation", timeout, func(ctx context.Context) func() {
+		_, _, err := aggregate(ctx, coll, p, opts)
+		return func() {
+			done := "Pipeline wrote its output to " + target.String()
+			switch {
+			case err != nil && superseded():
+				state.FlashError("aggregate error: " + err.Error())
+			case err != nil:
+				state.ShowError("aggregate error: " + err.Error())
+			case superseded():
+				state.FlashStatus(done)
+			default:
+				state.ShowMessage(" aggregate ", done)
+			}
+		}
+	})
 }
 
 // outputTarget reports the namespace written by a trailing $out/$merge stage.
@@ -422,11 +444,11 @@ func SuggestionText(entry string) string {
 
 func rawSuggestions(currentText string) []string {
 	s := state.S
-	text := strings.TrimSpace(currentText)
-
+	text := strings.TrimLeft(currentText, " ")
 	if strings.HasPrefix(text, ":") {
-		return getCommandSuggestions(text[1:])
+		return getCommandSuggestions(text[1:]) // ":use " completes names, ":use" the command
 	}
+	text = strings.TrimSpace(text)
 	if strings.Contains(text, "(") {
 		return nil
 	}
@@ -673,6 +695,7 @@ func getCommandSuggestions(partial string) []string {
 	for id := range s.StatsOps {
 		ops = append(ops, id)
 	}
+	sort.Strings(ops)
 	var shapes []string
 	for id := range s.InsightsQueries {
 		shapes = append(shapes, id)

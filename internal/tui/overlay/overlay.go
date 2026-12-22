@@ -309,7 +309,7 @@ func (m *Confirm) Update(msg tea.Msg) tea.Cmd {
 
 func (m *Confirm) View() string {
 	t := theme.Current()
-	title, action := confirmationTitle(m.id, m.question)
+	title, action := confirmationTitle(m.id)
 	rows := []string{t.Err.Bold(true).Render(title), ""}
 	rows = append(rows, strings.Split(ansi.Wrap(emphasize(m.question, ""), max(1, m.width-4), ""), "\n")...)
 	rows = append(rows, "", t.Key.Render("y")+" "+t.KeyDesc.Render(action)+" · "+
@@ -325,7 +325,7 @@ type TypeConfirm struct {
 }
 
 // NewTypeConfirm receives the full question and an exact, case-sensitive target.
-// For example: ("drop", "Type orders to drop sample_app.orders", "orders").
+// For example: ("drop-collection", "Type orders to drop sample_app.orders", "orders").
 func NewTypeConfirm(id, question, expected string) *TypeConfirm {
 	m := &TypeConfirm{id: id, question: question, expected: expected, input: newInput("", expected)}
 	m.input.Focus()
@@ -379,7 +379,7 @@ func (m *TypeConfirm) Update(msg tea.Msg) tea.Cmd {
 func (m *TypeConfirm) View() string {
 	t := theme.Current()
 	styleInput(&m.input)
-	title, action := confirmationTitle(m.id, m.question)
+	title, action := confirmationTitle(m.id)
 	rows := []string{t.Err.Bold(true).Render(title), ""}
 	rows = append(rows, strings.Split(ansi.Wrap(emphasize(m.question, m.expected), max(1, m.width-4), ""), "\n")...)
 	label := t.Muted.Render("Type ") + t.Text.Bold(true).Render(safe(m.expected)) + t.Muted.Render(" to confirm")
@@ -403,26 +403,28 @@ func (m *TypeConfirm) View() string {
 	return dialogBox(rows, m.width, m.height)
 }
 
-func confirmationTitle(id, question string) (title, action string) {
-	text := strings.ToLower(id + " " + question)
-	switch {
-	case strings.Contains(text, "drop"):
-		switch {
-		case strings.Contains(text, "database"):
-			return "Drop database", "drop"
-		case strings.Contains(text, "index"):
-			return "Drop index", "drop"
-		default:
-			return "Drop collection", "drop"
-		}
-	case strings.Contains(text, "delete"):
-		if strings.Contains(text, "documents") {
-			return "Delete documents", "delete"
-		}
+// confirmationTitle names the action by its id. The question can't be used: it
+// contains collection and index names, which may say "drop" or "index".
+func confirmationTitle(id string) (title, action string) {
+	switch id {
+	case "drop-database":
+		return "Drop database", "drop"
+	case "drop-collection":
+		return "Drop collection", "drop"
+	case "drop-index":
+		return "Drop index", "drop"
+	case "delete":
 		return "Delete document", "delete"
-	default:
-		return "Confirm action", "confirm"
+	case "delete-many":
+		return "Delete documents", "delete"
+	case "killop":
+		return "Kill operation", "kill"
+	case "overwrite":
+		return "Overwrite document", "overwrite"
+	case "re-edit":
+		return "Invalid document", "re-edit"
 	}
+	return "Confirm action", "confirm"
 }
 
 func emphasize(question, expected string) string {

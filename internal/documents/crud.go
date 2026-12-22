@@ -68,11 +68,11 @@ func DeleteDocumentConfirm() {
 		}
 		ids = append(ids, id)
 	}
-	text := fmt.Sprintf("Delete %d selected documents from %s?", len(ids), ns)
+	id, text := "delete-many", fmt.Sprintf("Delete %d selected documents from %s?", len(ids), ns)
 	if len(ids) == 1 {
-		text = fmt.Sprintf("Delete this document from %s?\n_id: %s", ns, truncate(mjson.Compact(ids[0]), 200))
+		id, text = "delete", fmt.Sprintf("Delete this document from %s?\n_id: %s", ns, truncate(mjson.Compact(ids[0]), 200))
 	}
-	confirm("delete", text, "", func() { deleteByIDs(ns, ids) })
+	confirm(id, text, "", func() { deleteByIDs(ns, ids) })
 }
 
 func deleteByIDs(ns state.Namespace, ids bson.A) {

@@ -122,14 +122,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case sidebarBack:
 		db, coll := m.sidebar.Selected()
-		documents.StopLiveMode()
-		state.ClearDocPanel()
-		state.S.CurrentColl = ""
 		if coll != "" {
-			state.S.CurrentDB = db
+			documents.CloseCollection(db)
 			m.sidebar.SelectPath(db, "")
 		} else {
-			state.S.CurrentDB = ""
+			documents.CloseDatabase()
 			m.sidebar.Collapse(db)
 		}
 		state.S.SelectedDB, state.S.SelectedColl = db, ""
@@ -226,6 +223,9 @@ func (m *Model) sync() tea.Cmd {
 	}
 	m.sidebar.SetActive(s.CurrentDB, s.CurrentColl)
 	if m.pathDB != s.CurrentDB || m.pathColl != s.CurrentColl {
+		if s.CurrentDB != "" && m.pathDB != s.CurrentDB {
+			m.sidebar.Expand(s.CurrentDB)
+		}
 		m.sidebar.SelectPath(s.CurrentDB, s.CurrentColl)
 		m.pathDB, m.pathColl = s.CurrentDB, s.CurrentColl
 	}

@@ -73,7 +73,7 @@ func ShowIndexes() {
 func ShowIndexesFor(ns state.Namespace) {
 	s := state.S
 	coll := s.Client.Database(ns.DB).Collection(ns.Coll)
-	state.Async("Loading indexes", func(ctx context.Context) func() {
+	state.AsyncOpen("Loading indexes", s.QueryTimeout, func(ctx context.Context) func() {
 		cur, err := coll.Indexes().List(ctx)
 		var idxs []bson.D
 		if err == nil {

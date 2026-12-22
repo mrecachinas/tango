@@ -3,6 +3,9 @@ package documents
 import (
 	"bytes"
 	"encoding/csv"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -114,5 +117,58 @@ func TestSanitizeFilename(t *testing.T) {
 		if got := sanitizeFilename(in); got != want {
 			t.Errorf("sanitizeFilename(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestWriteExportKeepsExistingFileOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+	link := filepath.Join(dir, "link.json")
+	if err := os.WriteFile(path, []byte("previous"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	docs := func(n int, end error) nextDoc {
+		return func() (bson.D, bool, error) {
+			if n == 0 {
+				return nil, false, end
+			}
+			n--
+			return bson.D{{Key: "n", Value: int32(n)}}, true, nil
+		}
+	}
+	for _, format := range []string{"json", "csv"} {
+		if _, err := writeExport(format, path, docs(3, errors.New("cursor died"))); err == nil {
+			t.Fatal("expected an error")
+		}
+		if b, _ := os.ReadFile(path); string(b) != "previous" {
+			t.Errorf("%s: failed export left %q", format, b)
+		}
+	}
+	if n, err := writeExport("json", link, docs(2, nil)); err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Error("export replaced the symlink")
+	}
+	info, err = os.Stat(path)
+	if b, _ := os.ReadFile(path); err != nil || info.Mode().Perm() != 0640 || !strings.HasPrefix(string(b), "[\n{\"n\"") {
+		t.Errorf("mode %v, content %q, err %v", info.Mode(), b, err)
+	}
+	if _, err := writeExport("json", os.DevNull, docs(1, nil)); err != nil {
+		t.Errorf("exporting to a device: %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Errorf("temp files left behind: %v", entries)
+	}
+}
+
+func TestFlattenDocKeepsEmptyDocuments(t *testing.T) {
+	keys, vals := flattenDoc("", bson.D{{Key: "a", Value: bson.D{}}, {Key: "b", Value: bson.D{{Key: "c", Value: bson.D{}}}}})
+	if strings.Join(keys, ",") != "a,b.c" || vals["a"] != "{}" || vals["b.c"] != "{}" {
+		t.Errorf("keys=%v vals=%v", keys, vals)
 	}
 }

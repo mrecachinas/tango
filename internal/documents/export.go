@@ -151,24 +151,56 @@ func Export(format string, all bool, path string) {
 	}()
 }
 
-func writeExport(format, path string, next func() (bson.D, bool, error)) (int, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+func writeExport(format, path string, next nextDoc) (int, error) {
+	write := writeJSON
+	if format == "csv" {
+		write = writeCSV
+	}
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return writeInPlace(path, next, write) // e.g. /dev/stdout or a pipe
+		}
+		mode = info.Mode().Perm()
+		if path, err = filepath.EvalSymlinks(path); err != nil {
+			return 0, err
+		}
+	}
+	// Write beside the target and rename, so a failed export leaves an
+	// existing file as it was.
+	f, err := os.CreateTemp(filepath.Dir(path), ".tango-export-*")
 	if err != nil {
 		return 0, err
 	}
-	var n int
-	if format == "csv" {
-		n, err = writeCSV(f, next)
-	} else {
-		n, err = writeJSON(f, next)
+	defer func() { _ = os.Remove(f.Name()) }()
+	n, err := write(f, next)
+	if err == nil {
+		err = f.Chmod(mode)
 	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	return n, err
+}
+
+type nextDoc = func() (bson.D, bool, error)
+
+func writeInPlace(path string, next nextDoc, write func(io.Writer, nextDoc) (int, error)) (int, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return 0, err
+	}
+	n, err := write(f, next)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	return n, err
 }
 
-func writeJSON(w io.Writer, next func() (bson.D, bool, error)) (int, error) {
+func writeJSON(w io.Writer, next nextDoc) (int, error) {
 	bw := bufio.NewWriter(w)
 	n := 0
 	if _, err := bw.WriteString("["); err != nil {
@@ -201,7 +233,7 @@ func writeJSON(w io.Writer, next func() (bson.D, bool, error)) (int, error) {
 
 // writeCSV spools flattened rows to a temp file while discovering columns,
 // then writes the CSV, so memory use doesn't grow with the export size.
-func writeCSV(w io.Writer, next func() (bson.D, bool, error)) (int, error) {
+func writeCSV(w io.Writer, next nextDoc) (int, error) {
 	spool, err := os.CreateTemp("", "tango-csv-*.jsonl")
 	if err != nil {
 		return 0, err
@@ -289,11 +321,15 @@ func flattenDoc(prefix string, doc bson.D) ([]string, map[string]string) {
 			key := prefix + e.Key
 			switch v := e.Value.(type) {
 			case bson.D:
-				walk(key+".", v)
-				continue
+				if len(v) > 0 { // an empty document has no fields but is still a value
+					walk(key+".", v)
+					continue
+				}
 			case bson.M:
-				walk(key+".", mapToSortedD(v))
-				continue
+				if len(v) > 0 {
+					walk(key+".", mapToSortedD(v))
+					continue
+				}
 			}
 			keys = append(keys, key)
 			vals[key] = csvValue(e.Value)

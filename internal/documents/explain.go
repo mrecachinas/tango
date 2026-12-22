@@ -22,7 +22,7 @@ func Explain(db string, op advisor.Op, verbosity, queryText string) {
 		timeout = defaultExplainTimeout
 	}
 	from := s.View
-	state.AsyncTimeout("Explaining "+op.Kind, 3*timeout, func(ctx context.Context) func() {
+	state.AsyncOpen("Explaining "+op.Kind, 3*timeout, func(ctx context.Context) func() {
 		database := client.Database(db)
 		var raw bson.D
 		err := database.RunCommand(ctx, op.ExplainCommand(verbosity, (2*timeout).Milliseconds())).Decode(&raw)

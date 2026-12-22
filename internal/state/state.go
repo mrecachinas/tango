@@ -156,6 +156,7 @@ type AppState struct {
 	// never CurrentDB/CurrentColl, and are refused unless allowed below.
 	CurrentDocs   []bson.D
 	DocsNS        Namespace
+	DocsPage      int // page CurrentDocs was loaded from; CurrentPage may be ahead
 	DocsDeletable bool
 	DocsEditable  bool   // false for projected or aggregated results
 	ResultLabel   string // non-empty for ad-hoc result sets (findOne/aggregate)
@@ -175,6 +176,7 @@ type AppState struct {
 	DocsEpoch   uint64
 	CountEpoch  uint64
 	StatsEpoch  uint64
+	OpenEpoch   uint64 // see BeginOpen
 	DocsLoading bool
 
 	// Database/collection metadata.
@@ -231,6 +233,17 @@ type AppState struct {
 // S is the global singleton application state.
 var S *AppState
 
+// BeginOpen is called when an operation starts whose result will take over
+// the content pane, such as an aggregation or explain. The returned func
+// reports whether the user has opened something else since, in which case the
+// result must not be shown.
+func BeginOpen() (superseded func() bool) {
+	s := S
+	s.OpenEpoch++
+	epoch := s.OpenEpoch
+	return func() bool { return s.OpenEpoch != epoch }
+}
+
 func ToFloat64(v interface{}) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -248,6 +261,7 @@ func ToFloat64(v interface{}) (float64, bool) {
 // ClearDocPanel resets loaded documents and cancels in-flight loads.
 func ClearDocPanel() {
 	s := S
+	s.OpenEpoch++
 	s.DocsEpoch++
 	s.CountEpoch++
 	s.DocsLoading = false

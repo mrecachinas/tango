@@ -216,6 +216,34 @@ func RestoreSession(db, coll string) bool {
 	return true
 }
 
+// CloseCollection leaves the open collection and makes db the current
+// database, loading its collections if another database was current.
+func CloseCollection(db string) {
+	s := state.S
+	if db != s.CurrentDB {
+		SelectDatabase(db, nil)
+		return
+	}
+	stopLive(false)
+	s.CurrentColl = ""
+	state.ClearDocPanel()
+}
+
+// CloseDatabase leaves the current database, so completions and the palette
+// stop offering its collections.
+func CloseDatabase() {
+	s := state.S
+	stopLive(false)
+	s.CollEpoch++
+	if s.CollectionsLoading[s.CurrentDB] {
+		s.CollectionsLoading[s.CurrentDB] = false
+		s.SidebarRevision++
+	}
+	s.CurrentDB, s.CurrentColl = "", ""
+	s.AllCollItems = nil
+	state.ClearDocPanel()
+}
+
 func SelectCollection(collName string) {
 	s := state.S
 	stopLive(false)
@@ -269,6 +297,7 @@ func loadDocuments(navigate bool) {
 	}
 	if navigate {
 		s.View, s.Focus = "list", "content"
+		s.OpenEpoch++
 	}
 	if s.NoKeyset == nil {
 		s.NoKeyset = map[state.Namespace]bool{}
@@ -298,7 +327,17 @@ func loadDocuments(navigate bool) {
 			}
 			s.DocsLoading = false
 			if res.err != nil {
-				state.ShowError(fmt.Sprintf("Error loading %s: %s", req.ns, res.err))
+				msg := fmt.Sprintf("Error loading %s: %s", req.ns, res.err)
+				if !navigate {
+					// A background reload must not take over the view; in live
+					// mode it would do so again on every tick.
+					state.FlashError(msg)
+					return
+				}
+				if s.DocsNS == req.ns && s.ResultLabel == "" {
+					s.CurrentPage = s.DocsPage // still showing the previous page
+				}
+				state.ShowError(msg)
 				return
 			}
 			applyPage(req, res, navigate, countDirty)
@@ -525,6 +564,7 @@ func applyPage(req pageRequest, res pageResult, navigate, countDirty bool) {
 
 	s.CurrentDocs = res.docs
 	s.DocsNS = req.ns
+	s.DocsPage = req.page
 	s.DocsDeletable = true
 	s.DocsEditable = len(req.projection) == 0
 	s.ResultLabel = ""
@@ -610,7 +650,9 @@ func startCount(req pageRequest, filter bson.D) {
 
 func NextPage() {
 	s := state.S
-	if s.ResultLabel != "" || s.LiveMode || len(s.CurrentDocs) < state.PageSize {
+	// While a page is loading, CurrentDocs is still the page before it, so
+	// advancing again would skip a page number but not its documents.
+	if s.ResultLabel != "" || s.LiveMode || s.DocsLoading || len(s.CurrentDocs) < state.PageSize {
 		return
 	}
 	if s.TotalKnown && s.TotalExact && int64(s.CurrentPage+1)*int64(state.PageSize) >= s.TotalDocs {

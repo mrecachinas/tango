@@ -57,6 +57,7 @@ func ShowStats() {
 		s.StatsRevision++
 	}
 	s.View, s.Focus = "stats", "content"
+	s.OpenEpoch++
 	if s.StatsStopCh != nil {
 		close(s.StatsStopCh)
 	}

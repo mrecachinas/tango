@@ -1,13 +1,16 @@
 package documents
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/mrecachinas/tango/internal/mjson"
 	"github.com/mrecachinas/tango/internal/state"
@@ -51,17 +54,27 @@ func clipboardCommands() [][]string {
 	)
 }
 
+// pipeTo runs a command with text on stdin. xclip and wl-copy leave a child
+// behind that serves the selection and keeps stderr open, so don't wait for
+// stderr to close once the command itself has exited.
+func pipeTo(ctx context.Context, argv []string, text string) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = strings.NewReader(text)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 100 * time.Millisecond
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return fmt.Errorf("%s: %v %s", argv[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 func copyText(ctx context.Context, text string) error {
 	for _, c := range clipboardCommands() {
 		if _, err := exec.LookPath(c[0]); err != nil {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, c[0], c[1:]...)
-		cmd.Stdin = strings.NewReader(text)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %v %s", c[0], err, strings.TrimSpace(string(out)))
-		}
-		return nil
+		return pipeTo(ctx, c, text)
 	}
 	// Fall back to the OSC 52 terminal escape (works over SSH in most terminals).
 	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)

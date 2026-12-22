@@ -30,10 +30,12 @@ type InsightsInput struct {
 	ProfileErr   error
 	Profile      []bson.D // system.profile entries, newest first
 	Collections  []CollectionInfo
-	Top          bson.D // top.totals
-	TopErr       error
-	CurrentOps   []bson.D
-	OpsErr       error
+	// CollectionsErr is why Collections is empty, if listing them failed.
+	CollectionsErr error
+	Top            bson.D // top.totals
+	TopErr         error
+	CurrentOps     []bson.D
+	OpsErr         error
 }
 
 // ShapeStat aggregates profiler entries with the same query shape.
@@ -183,6 +185,13 @@ func Analyze(in InsightsInput) Insights {
 	out.Shapes = aggregateShapes(in, &out)
 	var recs []Recommendation
 	recs = append(recs, profilerRecs(in)...)
+	if in.CollectionsErr != nil {
+		recs = append(recs, Recommendation{
+			Severity: Warn,
+			Title:    "Can't list collections in " + in.DB,
+			Detail:   in.CollectionsErr.Error() + ". Indexes weren't checked.",
+		})
+	}
 	recs = append(recs, shapeRecs(out.Shapes, indexes)...)
 	out.Running = runningOps(in)
 	for _, op := range out.Running {
