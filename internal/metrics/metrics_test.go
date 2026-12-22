@@ -1,13 +1,16 @@
 package metrics
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/mrecachinas/tango/internal/state"
 )
@@ -102,6 +105,38 @@ func TestSnapshotDisconnected(t *testing.T) {
 	out := mm.snapshot()
 	if out.HostLabel != "h:1" || out.Connected || out.Err != err {
 		t.Errorf("snapshot = %+v", out)
+	}
+}
+
+func TestRefusedServerStatusIsStillConnected(t *testing.T) {
+	old := state.S
+	t.Cleanup(func() { state.S = old })
+	state.S = &state.AppState{HostLabel: "h:1"}
+	denied := mongo.CommandError{Code: 13, Name: "Unauthorized", Message: "not authorized on admin"}
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{denied, true},
+		{fmt.Errorf("serverStatus: %w", denied), true},
+		{mongo.CommandError{Message: "connection reset", Labels: []string{"NetworkError"}}, false},
+		{context.DeadlineExceeded, false},
+		{errors.New("no reachable server"), false},
+		{nil, false},
+	} {
+		if got := refused(tc.err); got != tc.want {
+			t.Errorf("refused(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+
+	mm := newModel()
+	mm.apply(sample{at: time.Now(), pingMs: 3, version: "7.0.31", statsErr: denied})
+	out := mm.snapshot()
+	if !out.Connected || out.Err != nil || out.StatsErr == nil || out.PingMS != 3 {
+		t.Errorf("snapshot = %+v", out)
+	}
+	if len(out.History.Connections) != 0 || len(out.History.Queue) != 0 {
+		t.Errorf("recorded counters that were never read: %+v", out.History)
 	}
 }
 

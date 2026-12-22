@@ -16,7 +16,9 @@ import (
 const (
 	SparkWidth      = 20
 	DefaultInterval = 2 * time.Second
-	replRecheck     = 30 * time.Second
+	// recheckDenied is how long to wait before retrying a command the server
+	// refused, so that an unprivileged user doesn't fail it on every tick.
+	recheckDenied = 30 * time.Second
 )
 
 // Snapshot is a plain, immutable copy of the latest sample and rolling history.
@@ -26,6 +28,7 @@ type Snapshot struct {
 	Uptime                                   time.Duration
 	Connected, ReadOnly                      bool
 	Err                                      error
+	StatsErr                                 error // connected, but the server refused serverStatus
 	DBCount, CollectionCount                 int
 	OpsPerSec                                float64
 	ConnectionsCurrent, ConnectionsAvailable int
@@ -75,12 +78,13 @@ type replInfo struct {
 
 // sample is one poll's raw data; produced off the UI goroutine.
 type sample struct {
-	at      time.Time
-	err     error
-	version string
-	ss      bson.M
-	pingMs  float64
-	repl    *replInfo
+	at       time.Time
+	err      error
+	version  string
+	ss       bson.M // nil if statsErr is set
+	statsErr error
+	pingMs   float64
+	repl     *replInfo
 }
 
 // model holds metric history; only touched on the UI goroutine.
@@ -101,10 +105,12 @@ func newModel() *model {
 }
 
 type poller struct {
-	client   *mongo.Client
-	timeout  time.Duration
-	version  string
-	replNext time.Time
+	client    *mongo.Client
+	timeout   time.Duration
+	version   string
+	replNext  time.Time
+	statsNext time.Time
+	statsErr  error
 }
 
 func (p *poller) fetch() sample {
@@ -132,14 +138,21 @@ func (p *poller) fetch() sample {
 	}
 	smp.version = p.version
 
-	cmd := bson.D{{Key: "serverStatus", Value: 1}}
-	for _, sec := range excludedSections {
-		cmd = append(cmd, bson.E{Key: sec, Value: 0})
+	if !smp.at.Before(p.statsNext) {
+		cmd := bson.D{{Key: "serverStatus", Value: 1}}
+		for _, sec := range excludedSections {
+			cmd = append(cmd, bson.E{Key: sec, Value: 0})
+		}
+		err := admin.RunCommand(ctx, cmd).Decode(&smp.ss)
+		p.statsErr = nil
+		if refused(err) {
+			p.statsErr, p.statsNext = err, smp.at.Add(recheckDenied)
+		} else if err != nil {
+			smp.err = err
+			return smp
+		}
 	}
-	if err := admin.RunCommand(ctx, cmd).Decode(&smp.ss); err != nil {
-		smp.err = err
-		return smp
-	}
+	smp.statsErr = p.statsErr
 
 	if !smp.at.Before(p.replNext) {
 		var rs bson.M
@@ -147,10 +160,17 @@ func (p *poller) fetch() sample {
 			smp.repl = summarizeRepl(rs)
 		} else {
 			// Standalone, mongos or not permitted: don't ask every tick.
-			p.replNext = smp.at.Add(replRecheck)
+			p.replNext = smp.at.Add(recheckDenied)
 		}
 	}
 	return smp
+}
+
+// refused reports whether the server is reachable but won't run a command,
+// usually because the user lacks the privilege.
+func refused(err error) bool {
+	var cmdErr mongo.CommandError
+	return errors.As(err, &cmdErr) && !mongo.IsNetworkError(err) && !mongo.IsTimeout(err)
 }
 
 // summarizeRepl finds the most-lagged secondary relative to the primary.
@@ -212,7 +232,12 @@ func (m *model) apply(smp sample) {
 		return
 	}
 	m.last = smp
+	m.ping.Push(smp.pingMs)
 	ss := smp.ss
+	if ss == nil {
+		m.havePrev = false
+		return
+	}
 	elapsed := smp.at.Sub(m.prevAt).Seconds()
 	rate := func(cur, prev float64) float64 {
 		r := (cur - prev) / elapsed
@@ -239,7 +264,6 @@ func (m *model) apply(smp sample) {
 	m.prevOps, m.prevNetIn, m.prevNetOut, m.prevAt = opsTotal, netIn, netOut, smp.at
 	m.havePrev, m.haveOps, m.haveNetIn, m.haveNetOut = true, haveOps, haveNetIn, haveNetOut
 
-	m.ping.Push(smp.pingMs)
 	cur, _ := extractConnections(ss)
 	m.conn.Push(float64(cur))
 	if mem, ok := ss["mem"].(bson.M); ok {
@@ -268,7 +292,7 @@ func (m *model) snapshot() Snapshot {
 	uptime, _ := state.ToFloat64(smp.ss["uptime"])
 	out := Snapshot{
 		HostLabel: s.HostLabel, Version: smp.version, Uptime: time.Duration(uptime * float64(time.Second)),
-		Connected: smp.err == nil && smp.ss != nil, Err: smp.err, ReadOnly: s.ReadOnly,
+		Connected: smp.err == nil && (smp.ss != nil || smp.statsErr != nil), Err: smp.err, StatsErr: smp.statsErr, ReadOnly: s.ReadOnly,
 		DBCount: s.CachedDBCount, CollectionCount: s.CachedCollCount,
 		OpsPerSec: m.ops.Last(), ConnectionsCurrent: cur, ConnectionsAvailable: avail,
 		PingMS: m.ping.Last(), MemoryMB: m.mem.Last(),
