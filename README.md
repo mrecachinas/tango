@@ -87,7 +87,9 @@ Shell helpers such as `ObjectId("…")`, `ISODate("…")`, `NumberLong(…)`, `N
 `UUID("…")` and `/regex/i` are supported.
 
 Documents are shown, copied and edited in the same shell syntax, so editing preserves BSON types
-(int32/int64/double, dates, ObjectIds, …) and field order exactly.
+(int32/int64/double, dates, ObjectIds, …) and field order exactly. Leaving the editor's file empty or
+unchanged cancels the edit. If the document changed on the server while you were editing, nothing is
+saved until you confirm the overwrite.
 
 ## Query analysis
 

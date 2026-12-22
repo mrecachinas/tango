@@ -421,6 +421,54 @@ func TestEndToEnd(t *testing.T) {
 		e.onUI(func() { documents.CollapseDocument() })
 	})
 
+	t.Run("saving an edit doesn't undo a concurrent change", func(t *testing.T) {
+		ctx := context.Background()
+		acct := e.db.Collection("acct")
+		_, _ = acct.InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "balance", Value: 100}, {Key: "note", Value: "old"}})
+		e.openColl("acct")
+		_, _ = acct.UpdateOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "$set", Value: bson.D{{Key: "balance", Value: 5}}}})
+		stored := func() string {
+			var d bson.D
+			_ = acct.FindOne(ctx, bson.D{}).Decode(&d)
+			return mjson.Compact(d)
+		}
+		t.Setenv("VISUAL", `perl -pi -e s/old/new/`)
+		edit := func() {
+			e.onUI(func() { documents.ExpandDocument(0); documents.EditDocument() })
+			e.waitFor("conflict prompt", func() bool { return s.Confirm != nil && s.Confirm.ID == "overwrite" })
+		}
+		edit()
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "old"}` {
+			t.Errorf("stale edit was saved: %s", got)
+		}
+		if scr := e.screen(); !strings.Contains(scr, "Changed: balance") {
+			t.Errorf("prompt doesn't name the changed field:\n%s", scr)
+		}
+		e.key("esc", 0)
+		e.idle()
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "old"}` {
+			t.Errorf("cancelled overwrite was saved: %s", got)
+		}
+
+		// The view now holds the server's version, so editing again just works.
+		e.onUI(func() { documents.EditDocument() })
+		e.waitFor("saved", func() bool { v, _ := mjson.Get(s.ExpandedDoc, "note"); return v == "new" })
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "new"}` {
+			t.Errorf("after re-edit: %s", got)
+		}
+
+		_, _ = acct.ReplaceOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "balance", Value: 7}, {Key: "note", Value: "old"}})
+		t.Setenv("VISUAL", `perl -pi -e s/new/mine/`)
+		edit()
+		e.typeText("overwrite")
+		e.key("enter", 0)
+		e.waitFor("overwritten", func() bool { v, _ := mjson.Get(s.ExpandedDoc, "note"); return v == "mine" })
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "mine"}` {
+			t.Errorf("after overwrite: %s", got)
+		}
+		e.onUI(func() { documents.CollapseDocument() })
+	})
+
 	t.Run("document text is not interpreted as markup", func(t *testing.T) {
 		e.openColl("items")
 		e.key("rune", 'W')
