@@ -11,14 +11,14 @@ import (
 	flag "github.com/spf13/pflag"
 	"golang.org/x/term"
 
-	"tango/internal/config"
-	"tango/internal/db"
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/state"
-	"tango/internal/theme"
-	"tango/internal/tui"
-	"tango/internal/version"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/db"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/tui"
+	"github.com/mrecachinas/tango/internal/version"
 )
 
 func fatalf(format string, args ...interface{}) {
@@ -32,9 +32,9 @@ func main() {
 
 	var cfg config.Config
 	flag.StringVar(&cfg.URI, "uri", "", "MongoDB connection string (mongodb:// or mongodb+srv://); env TANGO_MONGO_URI")
-	flag.StringVar(&cfg.MongoURL, "mongo-host", "localhost", "MongoDB host (ignored with --uri)")
-	flag.IntVar(&cfg.MongoPort, "mongo-port", 27017, "MongoDB port (ignored with --uri)")
-	flag.StringVarP(&cfg.MongoDB, "mongo-db", "d", "", "Default database (also the default auth source)")
+	flag.StringVar(&cfg.MongoURL, "mongo-host", "localhost", "MongoDB host; overrides a URI from the environment or a profile, ignored with --uri")
+	flag.IntVar(&cfg.MongoPort, "mongo-port", 27017, "MongoDB port; overrides a URI like --mongo-host")
+	flag.StringVarP(&cfg.MongoDB, "mongo-db", "d", "", "Database to open at startup; without a URI, also the default auth source")
 	flag.StringVarP(&cfg.MongoUser, "mongo-user", "u", "", "Username")
 	flag.StringVarP(&cfg.MongoPassword, "mongo-password", "p", "", "Password (prefer TANGO_MONGO_PASSWORD or the interactive prompt; flags are visible in ps)")
 	flag.StringVar(&cfg.AuthSource, "auth-source", "", "Authentication database")
@@ -50,43 +50,20 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Precedence: command-line flag > environment > profile > default.
 	skin, err := config.LoadTheme()
 	if err != nil {
 		fatalf("loading theme: %s", err)
 	}
 	cfg.Theme = skin
-	changed := flag.CommandLine.Changed
+	var profile *config.Config
 	if profileName != "" {
-		profile, err := config.LoadProfile(profileName)
+		p, err := config.LoadProfile(profileName)
 		if err != nil {
 			fatalf("loading profile: %s", err)
 		}
-		setStr := func(flagName string, dst *string, v string) {
-			if !changed(flagName) && v != "" {
-				*dst = v
-			}
-		}
-		setStr("uri", &cfg.URI, profile.URI)
-		setStr("mongo-host", &cfg.MongoURL, profile.MongoURL)
-		setStr("mongo-db", &cfg.MongoDB, profile.MongoDB)
-		setStr("mongo-user", &cfg.MongoUser, profile.MongoUser)
-		setStr("mongo-password", &cfg.MongoPassword, profile.MongoPassword)
-		setStr("auth-source", &cfg.AuthSource, profile.AuthSource)
-		cfg.Theme = profile.Theme
-		if !changed("mongo-port") && profile.MongoPort != 0 {
-			cfg.MongoPort = profile.MongoPort
-		}
-		if !changed("refresh-rate") && profile.RefreshRate != 0 {
-			cfg.RefreshRate = profile.RefreshRate
-		}
+		profile = &p
 	}
-	if v := os.Getenv("TANGO_MONGO_URI"); v != "" && !changed("uri") {
-		cfg.URI = v
-	}
-	if v := os.Getenv("TANGO_MONGO_PASSWORD"); v != "" && !changed("mongo-password") {
-		cfg.MongoPassword = v
-	}
+	cfg = resolveSettings(cfg, profile, flag.CommandLine.Changed, os.Getenv)
 	if cfg.MongoUser != "" && cfg.MongoPassword == "" && term.IsTerminal(int(os.Stdin.Fd())) {
 		fmt.Fprintf(os.Stderr, "Password for %s: ", cfg.MongoUser)
 		pw, err := term.ReadPassword(int(os.Stdin.Fd()))
@@ -127,7 +104,6 @@ func main() {
 		QueryTimeout:    timeout,
 		RefreshInterval: refresh,
 		SelectedDocs:    make(map[int]bool),
-		QueryHistoryIdx: -1,
 		Privileges:      privs,
 		ReadOnly:        !privs.AnyWrite(),
 		NoKeyset:        map[state.Namespace]bool{},
@@ -142,7 +118,12 @@ func main() {
 	if privErr != nil {
 		state.FlashError("Couldn't read privileges (" + privErr.Error() + "); write operations disabled")
 	}
-	documents.LoadDatabases(func() { documents.RestoreSession(s.LastDB, s.LastCollection) })
+	startDB, startColl := startNamespace(cfg.MongoDB, s.LastDB, s.LastCollection)
+	documents.LoadDatabases(func() {
+		if !documents.RestoreSession(startDB, startColl) && cfg.MongoDB != "" {
+			state.FlashError("Database " + cfg.MongoDB + " not found")
+		}
+	})
 	stopMetrics := metrics.Start(refresh, state.Post, model.SetSnapshot)
 
 	if _, err := p.Run(); err != nil {

@@ -12,7 +12,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // get reads key from d. A dotted key walks subdocuments unless d has a field
@@ -100,11 +100,7 @@ func toD(v interface{}) bson.D {
 	case bson.D:
 		return d
 	case bson.M:
-		out := make(bson.D, 0, len(d))
-		for k, val := range d {
-			out = append(out, bson.E{Key: k, Value: val})
-		}
-		return out
+		return mjson.MapToD(d)
 	}
 	return nil
 }
@@ -129,14 +125,6 @@ func timeOf(v interface{}) (time.Time, bool) {
 		return time.Unix(int64(t.T), 0), true
 	}
 	return time.Time{}, false
-}
-
-func compact(v interface{}, n int) string {
-	s := strings.ReplaceAll(mjson.Compact(v), "\n", " ")
-	if r := []rune(s); n > 0 && len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
 }
 
 // Count formats an integer with thousands separators.

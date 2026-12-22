@@ -12,8 +12,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 type topSample struct {
@@ -57,6 +57,7 @@ func ShowStats() {
 		s.StatsRevision++
 	}
 	s.View, s.Focus = "stats", "content"
+	s.OpenEpoch++
 	if s.StatsStopCh != nil {
 		close(s.StatsStopCh)
 	}
@@ -159,7 +160,7 @@ func compactCmd(v interface{}, n int) string {
 	if v == nil {
 		return ""
 	}
-	return truncate(strings.ReplaceAll(mjson.Compact(v), "\n", " "), n)
+	return mjson.CompactN(v, n)
 }
 
 func renderStats(d statsData) {

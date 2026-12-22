@@ -6,6 +6,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // Op is a read or write described by a server command, reduced to what plan
@@ -382,7 +384,7 @@ func (op Op) ShapeText() string {
 			}
 			parts := make([]string, 0, len(st))
 			for _, e := range st {
-				parts = append(parts, e.Key+" "+compact(e.Value, 0))
+				parts = append(parts, e.Key+" "+mjson.Compact(e.Value))
 			}
 			stages = append(stages, strings.Join(parts, " "))
 		}
@@ -390,10 +392,10 @@ func (op Op) ShapeText() string {
 		return b.String()
 	}
 	if len(op.Filter) > 0 {
-		b.WriteString(" " + compact(Shape(op.Filter), 0))
+		b.WriteString(" " + mjson.Compact(Shape(op.Filter)))
 	}
 	if len(op.Sort) > 0 {
-		b.WriteString(" sort " + compact(op.Sort, 0))
+		b.WriteString(" sort " + mjson.Compact(op.Sort))
 	}
 	if op.Kind == "distinct" {
 		b.WriteString(" key " + getStr(op.Command, "key"))

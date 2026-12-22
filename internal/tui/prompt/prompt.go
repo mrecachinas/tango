@@ -2,13 +2,11 @@
 package prompt
 
 import (
-	"strings"
-
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Kind string
@@ -32,46 +30,43 @@ type ChangedMsg struct {
 }
 
 type Model struct {
-	kind           Kind
-	input          textinput.Model
-	width, maxRows int
-	active         bool
-	showStrip      bool
-	complete       func(string) []string
-	mapping        func(string) string
-	candidates     []string
-	selected       int
-	cycling        bool
-	history        []string
-	historyIndex   int
-	draft          string
+	kind         Kind
+	input        textinput.Model
+	width        int
+	active       bool
+	complete     func(string) []string
+	candidates   []string
+	selected     int
+	cycling      bool
+	history      []string
+	historyIndex int
+	draft        string
 }
 
 // New leaves the prompt inactive. Prefix is presentation only, not part of Text.
 // Completion callbacks receive raw Text; adapt command prefixes in the caller.
 func New(kind Kind, prefix, placeholder string) *Model {
 	m := &Model{
-		kind: kind, input: textinput.New(), maxRows: 2, showStrip: true,
-		selected: -1, historyIndex: -1,
+		kind: kind, input: textinput.New(), selected: -1, historyIndex: -1,
 	}
-	m.input.Prompt = singleLine(prefix)
-	m.input.Placeholder = singleLine(placeholder)
+	m.input.Prompt = theme.PlainLine(prefix)
+	m.input.Placeholder = theme.PlainLine(placeholder)
 	m.input.ShowSuggestions = true
 	m.input.KeyMap.NextSuggestion.SetEnabled(false)
 	m.input.KeyMap.PrevSuggestion.SetEnabled(false)
 	m.input.KeyMap.AcceptSuggestion.SetEnabled(false)
-	m.style()
+	m.input.SetStyles(theme.Current().Input())
 	return m
 }
 
-func (m *Model) SetSize(w, h int) {
-	m.width, m.maxRows = max(0, w), max(0, h)
+func (m *Model) SetWidth(w int) {
+	m.width = max(0, w)
 	m.input.SetWidth(max(1, m.width-ansi.StringWidth(m.input.Prompt)-1))
 }
 
 func (m *Model) Focus() tea.Cmd {
 	m.active = true
-	m.style()
+	m.input.SetStyles(theme.Current().Input())
 	return m.input.Focus()
 }
 
@@ -88,21 +83,17 @@ func (m *Model) Handles(_ tea.KeyPressMsg) bool { return m.active }
 func (m *Model) SetKind(kind Kind) { m.kind = kind }
 
 func (m *Model) SetPrefix(prefix string) {
-	m.input.Prompt = singleLine(prefix)
-	m.SetSize(m.width, m.maxRows)
+	m.input.Prompt = theme.PlainLine(prefix)
+	m.SetWidth(m.width)
 }
 
 func (m *Model) SetPlaceholder(placeholder string) {
-	m.input.Placeholder = singleLine(placeholder)
+	m.input.Placeholder = theme.PlainLine(placeholder)
 }
 
-// SetCompletion maps entries immediately, before another callback can replace a
-// SuggestionText-style lookup table. Nil mapping treats entries as raw text.
-func (m *Model) SetCompletion(fn func(string) []string, mapping ...func(string) string) {
-	m.complete, m.mapping = fn, nil
-	if len(mapping) > 0 {
-		m.mapping = mapping[0]
-	}
+// SetCompletion sets the function that lists completions of the text.
+func (m *Model) SetCompletion(fn func(string) []string) {
+	m.complete = fn
 	m.refresh()
 }
 
@@ -114,24 +105,18 @@ func (m *Model) SetHistory(history []string) {
 
 // SetText updates programmatically without emitting ChangedMsg.
 func (m *Model) SetText(text string) {
-	m.input.SetValue(singleLine(text))
+	m.input.SetValue(theme.PlainLine(text))
 	m.input.CursorEnd()
 	m.historyIndex = -1
 	m.refresh()
 }
 
-func (m *Model) Candidates() []string        { return append([]string(nil), m.candidates...) }
-func (m *Model) SetCandidateStrip(show bool) { m.showStrip = show }
-
-// Height is zero when inactive, otherwise one (input) or two (strip above input).
+// Height is one line while active, otherwise zero.
 func (m *Model) Height() int {
-	if !m.active || m.maxRows == 0 {
-		return 0
+	if m.active {
+		return 1
 	}
-	if m.showStrip && len(m.candidates) > 0 && m.maxRows > 1 {
-		return 2
-	}
-	return 1
+	return 0
 }
 
 func (m *Model) refresh() {
@@ -140,10 +125,7 @@ func (m *Model) refresh() {
 	if m.complete != nil {
 		seen := make(map[string]bool)
 		for _, candidate := range m.complete(m.Text()) {
-			if m.mapping != nil {
-				candidate = m.mapping(candidate)
-			}
-			candidate = singleLine(candidate)
+			candidate = theme.PlainLine(candidate)
 			if candidate != "" && !seen[candidate] {
 				m.candidates = append(m.candidates, candidate)
 				seen[candidate] = true
@@ -206,7 +188,7 @@ func (m *Model) browse(backward bool) {
 	if m.historyIndex >= 0 {
 		value = m.history[m.historyIndex]
 	}
-	m.input.SetValue(singleLine(value))
+	m.input.SetValue(theme.PlainLine(value))
 	m.input.CursorEnd()
 	m.refresh()
 }
@@ -251,26 +233,12 @@ func (m *Model) changed(before string, cmd tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, func() tea.Msg { return event })
 }
 
-func (m *Model) style() {
-	t := theme.Current()
-	state := textinput.StyleState{
-		Text: t.Text, Prompt: t.PromptPrefix,
-		Placeholder: t.Faint, Suggestion: t.Suggestion,
-	}
-	m.input.SetStyles(textinput.Styles{
-		Focused: state, Blurred: state,
-		Cursor: textinput.CursorStyle{Color: t.P.Accent, Shape: tea.CursorBar, Blink: true},
-	})
-}
-
-// View is exactly Height() lines, each width cells. The optional candidate strip
-// is above the input, so the editable line stays immediately above the footer.
+// View is one line of width cells while active, otherwise empty.
 func (m *Model) View() string {
-	h := m.Height()
-	if h == 0 {
+	if !m.active {
 		return ""
 	}
-	m.style()
+	m.input.SetStyles(theme.Current().Input())
 	view := m.input.View()
 	if m.Text() == "" && len(m.candidates) > 0 {
 		// Bubbles intentionally does not suggest for an empty value. Render a
@@ -286,30 +254,5 @@ func (m *Model) View() string {
 		ghost.SetStyles(styles)
 		view = ghost.View()
 	}
-	input := fitWidth(view, m.width)
-	if h == 1 {
-		return input
-	}
-	first := max(0, m.selected)
-	var entries []string
-	t := theme.Current()
-	for i := first; i < min(first+6, len(m.candidates)); i++ {
-		style := t.Suggestion
-		if i == max(0, m.selected) {
-			style = t.Accent
-		}
-		entries = append(entries, style.Render(m.candidates[i]))
-	}
-	strip := fitWidth(strings.Join(entries, t.Faint.Render(" · ")), m.width)
-	return strip + "\n" + input
-}
-
-func singleLine(text string) string {
-	text = ansi.Strip(text)
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(text)
-}
-
-func fitWidth(text string, w int) string {
-	// Truncating a wide grapheme may leave a spare cell; pad that cell as well.
-	return theme.FitWidth(theme.FitWidth(text, w), w)
+	return theme.FitWidth(view, m.width)
 }

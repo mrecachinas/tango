@@ -2,12 +2,14 @@ package query
 
 import (
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func TestParseShellQuery(t *testing.T) {
@@ -69,23 +71,6 @@ func TestParseShellQueryErrors(t *testing.T) {
 	}
 }
 
-func TestParseFilter(t *testing.T) {
-	f, err := parseFilter(`{_id: {$in: [1, 5]}, name: 'x'}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := bson.D{
-		{Key: "_id", Value: bson.D{{Key: "$in", Value: bson.A{int32(1), int32(5)}}}},
-		{Key: "name", Value: "x"},
-	}
-	if !reflect.DeepEqual(f, want) {
-		t.Errorf("got %#v", f)
-	}
-	if f, err := parseFilter("  "); err != nil || len(f) != 0 {
-		t.Errorf("empty filter: %#v %v", f, err)
-	}
-}
-
 func TestOutputTarget(t *testing.T) {
 	cases := []struct {
 		stage bson.D
@@ -111,8 +96,17 @@ func TestAutocompletePreservesNames(t *testing.T) {
 	if len(got) != 1 || got[0] != "db.we[ird]." {
 		t.Fatalf("suggestions = %q", got)
 	}
-	if raw := SuggestionText(got[0]); raw != "db.we[ird]." {
-		t.Errorf("raw = %q", raw)
+}
+
+func TestKillopSuggestionsAreSorted(t *testing.T) {
+	state.S = &state.AppState{StatsOps: map[string]interface{}{}}
+	want := make([]string, 9)
+	for i := range want {
+		id := strconv.Itoa(i + 1)
+		state.S.StatsOps[id], want[i] = i, ":killop "+id
+	}
+	if got := GetAutocompleteSuggestions(":killop "); !slices.Equal(got, want) {
+		t.Errorf("suggestions = %q", got)
 	}
 }
 

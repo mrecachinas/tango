@@ -3,7 +3,7 @@ package documents
 import (
 	"sync"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func forEachLimit(n, limit int, fn func(int)) {

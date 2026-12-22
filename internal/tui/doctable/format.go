@@ -7,13 +7,16 @@ import (
 	"time"
 	"unicode"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
+
+// maxCellText is how many characters of a value a cell keeps. Columns are
+// far narrower; the rest is only visible in the document view.
+const maxCellText = 256
 
 type cell struct {
 	text    string
@@ -74,7 +77,7 @@ func formatCell(value any, present, midnight bool) cell {
 	case primitive.ObjectID:
 		c.text, c.kind = "…"+v.Hex()[17:], mjson.Helper
 	case string:
-		c.text = escapeControls(v)
+		c.text = escapeControls(theme.Clip(v, maxCellText))
 	case bool:
 		c.text, c.kind = strconv.FormatBool(v), mjson.Bool
 	case nil, primitive.Null:
@@ -87,7 +90,7 @@ func formatCell(value any, present, midnight bool) cell {
 		c.text, c.kind, c.numeric = v.String(), mjson.Number, true
 	default:
 		tokens := mjson.Tokens(value, false)
-		c.text = escapeControls(mjson.Join(tokens))
+		c.text = escapeControls(theme.Clip(mjson.Join(tokens), maxCellText))
 		if len(tokens) > 0 {
 			c.kind = tokens[0].Kind
 		}
@@ -123,53 +126,15 @@ func escapeControls(s string) string {
 	return b.String()
 }
 
-func tokenStyle(t *theme.Theme, kind mjson.Kind) lipgloss.Style {
-	switch kind {
-	case mjson.Key:
-		return t.JSONKey
-	case mjson.String:
-		return t.JSONString
-	case mjson.Number:
-		return t.JSONNumber
-	case mjson.Bool:
-		return t.JSONBool
-	case mjson.Null:
-		return t.JSONNull
-	case mjson.Helper:
-		return t.JSONHelper
-	case mjson.Punct:
-		return t.JSONPunct
-	case mjson.Error:
-		return t.JSONError
-	default:
-		return t.Text
-	}
-}
-
-func rowStyle(style lipgloss.Style, cursor bool, t *theme.Theme) lipgloss.Style {
-	if cursor {
-		style = style.Inherit(t.CursorRow)
-	}
-	return style
-}
-
-func fit(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	// A wide grapheme can leave one unused cell after truncation.
-	return theme.FitWidth(ansi.Truncate(s, width, "…"), width)
-}
-
 func renderCell(c cell, width int, cursor bool, t *theme.Theme) string {
-	s := fit(c.text, width)
+	s := theme.FitWidth(c.text, width)
 	if c.numeric {
 		text := strings.TrimRight(s, " ")
 		s = strings.Repeat(" ", max(0, width-ansi.StringWidth(text))) + text
 	}
-	style := tokenStyle(t, c.kind)
+	style := t.Token(c.kind)
 	if c.missing {
 		style = t.Faint
 	}
-	return rowStyle(style, cursor, t).Render(s)
+	return t.Row(style, cursor).Render(s)
 }

@@ -7,7 +7,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 func loadFixtures(t *testing.T, version string) bson.D {
@@ -21,24 +21,6 @@ func loadFixtures(t *testing.T, version string) bson.D {
 		t.Fatal(err)
 	}
 	return d
-}
-
-func TestDumpReports(t *testing.T) {
-	if os.Getenv("DUMP") == "" {
-		t.Skip()
-	}
-	for _, v := range []string{"7", "8"} {
-		for _, e := range loadFixtures(t, v) {
-			raw := e.Value.(bson.D)
-			p, err := ParseExplain(raw)
-			if err != nil {
-				t.Fatalf("%s/%s: %v", v, e.Key, err)
-			}
-			op, _ := OpFromCommand(getDoc(raw, "command"))
-			a := Assess(p, &op, nil)
-			t.Logf("==== mongo %s %s\n%s", v, e.Key, mjson.Join(a.Report("executionStats", op.ShapeText(), nil)))
-		}
-	}
 }
 
 var shopIndexes = []string{
@@ -210,5 +192,20 @@ func TestExistingIndexNotChosen(t *testing.T) {
 func TestParseExplainErrors(t *testing.T) {
 	if _, err := ParseExplain(bson.D{{Key: "ok", Value: 1}}); err == nil {
 		t.Fatal("want error for output without a plan")
+	}
+}
+
+func TestUnboundedIndexScanOnlyWarnsWithFilter(t *testing.T) {
+	raw := doc(t, `{queryPlanner: {winningPlan: {stage: "LIMIT", limitAmount: 50, inputStage: {stage: "FETCH", inputStage: {
+		stage: "IXSCAN", indexName: "_id_", keyPattern: {_id: 1}, indexBounds: {_id: ["[MinKey, MaxKey]"]}}}}}}`)
+	for filter, want := range map[string]Severity{`{}`: Info, `{a: 1}`: Warn} {
+		p, err := ParseExplain(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := Assess(p, &Op{Kind: "find", Coll: "c", Filter: doc(t, filter)}, nil)
+		if len(a.Findings) != 1 || a.Findings[0].Severity != want {
+			t.Errorf("filter %s: findings %+v", filter, a.Findings)
+		}
 	}
 }

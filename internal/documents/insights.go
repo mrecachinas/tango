@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,9 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/advisor"
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/advisor"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 const (
@@ -33,6 +34,7 @@ func ShowInsights(db string) {
 		s.InsightsRevision++
 	}
 	s.View, s.Focus = "insights", "content"
+	s.OpenEpoch++
 	RefreshInsights()
 }
 
@@ -73,9 +75,10 @@ func fetchInsights(ctx context.Context, client *mongo.Client, db string) advisor
 		})
 	}
 
-	names, _ := database.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}},
+	names, err := database.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}},
 		options.ListCollections().SetAuthorizedCollections(true))
-	names = slicesFilter(names, func(n string) bool { return !strings.HasPrefix(n, "system.") })
+	in.CollectionsErr = err
+	names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, "system.") })
 	names = capCollections(names, db, in.Profile, insightsMaxColls)
 	in.Collections = make([]advisor.CollectionInfo, len(names))
 	forEachLimit(len(names), listConcurrency, func(i int) {
@@ -170,16 +173,6 @@ func readAll(ctx context.Context, out *[]bson.D, open func(context.Context) (*mo
 	return cur.All(ctx, out)
 }
 
-func slicesFilter(in []string, keep func(string) bool) []string {
-	out := in[:0]
-	for _, v := range in {
-		if keep(v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 var severityLine = map[advisor.Severity]struct{ mark, tone string }{
 	advisor.Bad:  {"✗", "bad"},
 	advisor.Warn: {"!", "warn"},
@@ -217,7 +210,7 @@ func renderInsights(ins advisor.Insights, in advisor.InsightsInput) {
 		recs.Empty = fmt.Sprintf("Nothing to recommend from %d profiled operations and %d collections.", ins.ProfileEntries, len(in.Collections))
 	}
 
-	sections := []state.StatsSection{recs, shapesSection(ins, in), hotSection(ins, in), indexSection(ins), runningSection(ins, in)}
+	sections := []state.StatsSection{recs, shapesSection(ins, in), hotSection(ins, in), indexSection(ins, in), runningSection(ins, in)}
 	s.InsightsSections = sections
 	s.InsightsText = ""
 	s.InsightsRevision++
@@ -297,13 +290,17 @@ func hotSection(ins advisor.Insights, in advisor.InsightsInput) state.StatsSecti
 	return sec
 }
 
-func indexSection(ins advisor.Insights) state.StatsSection {
+func indexSection(ins advisor.Insights, in advisor.InsightsInput) state.StatsSection {
 	sec := state.StatsSection{
 		Title: "Index usage", Note: fmt.Sprintf("(%d) · $indexStats on this node, reset on restart", len(ins.Indexes)),
 		Columns: []state.StatsColumn{
 			{Name: "COLLECTION", Width: 16}, {Name: "INDEX", Width: 22}, {Name: "KEYS", Width: 26},
 			{Name: "OPS", Width: 10, Right: true}, {Name: "SIZE", Width: 9, Right: true}, {Name: "NOTE"},
 		},
+	}
+	if in.CollectionsErr != nil {
+		sec.Empty = "Can't list collections: " + in.CollectionsErr.Error()
+		return sec
 	}
 	if len(ins.Indexes) == 0 {
 		sec.Empty = "No indexes found."

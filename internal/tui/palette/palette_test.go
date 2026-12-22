@@ -7,8 +7,18 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme/themetest"
+	"github.com/mrecachinas/tango/internal/theme/themetest"
 )
+
+func (m *Model) Dimensions() (int, int) { return m.width, m.height }
+
+func (m *Model) FilteredItems() []Item {
+	items := make([]Item, len(m.results))
+	for i, res := range m.results {
+		items[i] = m.items[res.index]
+	}
+	return items
+}
 
 func key(code rune, text string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code, Text: text} }
 
@@ -186,7 +196,6 @@ func TestUsageBindingAndInputPadding(t *testing.T) {
 		{Item{Hint: ":limit n"}, "", "n"},
 		{Item{Hint: "x · [all] [path]"}, "x", "[all] [path]"},
 		{Item{Hint: "database"}, "", "database"},
-		{Item{Shortcut: "s", Usage: "field -1", Hint: "ignored"}, "s", "field -1"},
 	} {
 		key, args := itemHints(test.item)
 		if key != test.key || args != test.args {

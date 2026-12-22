@@ -6,7 +6,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 type report struct{ toks []mjson.Token }
@@ -217,7 +217,7 @@ func stageDetail(st *Stage) string {
 		if d, ok := v.(bson.D); ok && len(d) == 0 {
 			return
 		}
-		parts = append(parts, label+compact(v, 160))
+		parts = append(parts, label+mjson.CompactN(v, 160))
 	}
 	switch {
 	case isIndexStage(st.Name):
@@ -265,7 +265,7 @@ func stageDetail(st *Stage) string {
 // boundsText renders indexBounds as `status ["A", "A"], qty (5, inf.0]`.
 func boundsText(bounds bson.D) string {
 	if start := get(bounds, "startKey"); start != nil {
-		return compact(start, 80) + " → " + compact(get(bounds, "endKey"), 80)
+		return mjson.CompactN(start, 80) + " → " + mjson.CompactN(get(bounds, "endKey"), 80)
 	}
 	var parts []string
 	for _, e := range bounds {

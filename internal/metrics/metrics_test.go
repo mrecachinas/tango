@@ -9,7 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func ss70() bson.M {

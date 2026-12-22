@@ -12,9 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
-	"tango/internal/theme/themetest"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme/themetest"
 )
 
 func keyMsg(key string) tea.KeyPressMsg {
@@ -150,7 +150,7 @@ func TestWidthFitting(t *testing.T) {
 	assertDimensions(t, m)
 }
 
-func TestColumnWidthsAndCopies(t *testing.T) {
+func TestColumnWidths(t *testing.T) {
 	longHeader := strings.Repeat("h", 40)
 	m := New()
 	m.SetDocs([]bson.D{{
@@ -161,10 +161,8 @@ func TestColumnWidthsAndCopies(t *testing.T) {
 	if want := []int{8, 32, 40}; !reflect.DeepEqual(m.widths, want) {
 		t.Fatalf("natural widths = %v, want %v", m.widths, want)
 	}
-	copy := m.Columns()
-	copy[0] = "changed"
-	if m.Columns()[0] != "_id" {
-		t.Fatal("Columns leaked internal storage")
+	if m.columns[0] != "_id" {
+		t.Fatalf("columns = %q", m.columns)
 	}
 	m.SetDocs([]bson.D{{{Key: "str", Value: "short"}}})
 	if m.widths[0] != 5 {
@@ -262,16 +260,16 @@ func TestHorizontalNavigationAndPageRefresh(t *testing.T) {
 		t.Fatal("page refresh reset horizontal position")
 	}
 	m.Update(keyMsg("$"))
-	if m.firstColumn != len(m.Columns())-1 {
+	if m.firstColumn != len(m.columns)-1 {
 		t.Fatal("$ did not jump to last column")
 	}
 	m.Update(keyMsg("l"))
-	if m.firstColumn != len(m.Columns())-1 {
+	if m.firstColumn != len(m.columns)-1 {
 		t.Fatal("right did not clamp")
 	}
 	m.Update(keyMsg("h"))
 	m.Update(keyMsg("left"))
-	if m.firstColumn != len(m.Columns())-3 {
+	if m.firstColumn != len(m.columns)-3 {
 		t.Fatal("left navigation did not move by columns")
 	}
 	m.SetDocs([]bson.D{{{Key: "a", Value: 1}, {Key: "b", Value: 2}}})
@@ -441,7 +439,7 @@ func TestJSONStylesAndFullWidthCursorFill(t *testing.T) {
 	expected.WriteString(th.Accent.Inherit(th.CursorRow).Render("▎"))
 	expected.WriteString(th.SelectMark.Inherit(th.CursorRow).Render(" "))
 	for _, token := range mjson.Tokens(m.docs[0], false) {
-		expected.WriteString(tokenStyle(th, token.Kind).Inherit(th.CursorRow).Render(token.Text))
+		expected.WriteString(th.Token(token.Kind).Inherit(th.CursorRow).Render(token.Text))
 	}
 	expected.WriteString(th.Text.Inherit(th.CursorRow).Render(strings.Repeat(" ", 78-m.jsonWidth)))
 	if got := strings.Split(m.View(), "\n")[0]; got != theme.CursorLine(expected.String(), m.width) {
@@ -525,4 +523,39 @@ func benchmarkDocs() []bson.D {
 		}
 	}
 	return docs
+}
+
+func TestColumnsAreCapped(t *testing.T) {
+	docs := make([]bson.D, maxColumns+50)
+	for i := range docs {
+		docs[i] = bson.D{{Key: fmt.Sprintf("user_%d", i), Value: i}}
+	}
+	docs[len(docs)-1] = append(docs[len(docs)-1], bson.E{Key: "_id", Value: 7})
+	m := New()
+	m.SetSize(60, 5)
+	m.SetDocs(docs)
+	if len(m.columns) != maxColumns+1 || m.columns[0] != "_id" {
+		t.Fatalf("%d columns, first %q", len(m.columns), m.columns[0])
+	}
+	if info := m.ColumnInfo(); !strings.HasSuffix(info, fmt.Sprintf("of %d+", maxColumns+1)) {
+		t.Errorf("column info = %q", info)
+	}
+	assertDimensions(t, m)
+	m.SetDocs(docs[:3])
+	if info := m.ColumnInfo(); info != "" {
+		t.Errorf("column info after a small page = %q", info)
+	}
+}
+
+func TestLongValuesAreCutOnce(t *testing.T) {
+	long := strings.Repeat("界x", 50_000)
+	m := New()
+	m.SetSize(200, 3)
+	m.SetDocs([]bson.D{{{Key: "s", Value: long}, {Key: "b", Value: primitive.Binary{Data: make([]byte, 50_000)}}}})
+	for _, c := range m.cells[0] {
+		if w := ansi.StringWidth(c.text); w > defaultMaxWidth || !strings.HasSuffix(c.text, "…") {
+			t.Errorf("cell keeps %d cells: …%q", w, c.text[max(0, len(c.text)-10):])
+		}
+	}
+	assertDimensions(t, m)
 }

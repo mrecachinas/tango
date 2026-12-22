@@ -153,10 +153,21 @@ func TestParseDocErrors(t *testing.T) {
 		`{a: /unterminated}`,
 		`{a: 1`,
 		`[1, 2]`,
+		`{"a": 1}, "b": 2, "c": 3}`, // a stray } must not drop b and c
+		`{a: 1}}`,
+		`{status: "x"} && {b: 1}`,
 	} {
-		if _, err := ParseDoc(in); err == nil {
-			t.Errorf("ParseDoc(%s): expected error", in)
+		if d, err := ParseDoc(in); err == nil {
+			t.Errorf("ParseDoc(%s) = %s, expected error", in, Compact(d))
 		}
+	}
+	for _, in := range []string{`{a: "}] \" }"} // done`, "{a: [1, {b: 2}]}\n\n"} {
+		if _, err := ParseDoc(in); err != nil {
+			t.Errorf("ParseDoc(%s): %v", in, err)
+		}
+	}
+	if a, err := ParseArgs(`{a: 1}], {b: 1}`); err == nil {
+		t.Errorf("ParseArgs dropped an argument: %s", Compact(a))
 	}
 }
 

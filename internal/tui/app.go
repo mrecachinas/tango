@@ -11,17 +11,17 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/query"
-	"tango/internal/state"
-	"tango/internal/tui/chrome"
-	"tango/internal/tui/doctable"
-	"tango/internal/tui/jsontree"
-	"tango/internal/tui/jsonview"
-	"tango/internal/tui/overlay"
-	"tango/internal/tui/palette"
-	"tango/internal/tui/prompt"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/query"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/chrome"
+	"github.com/mrecachinas/tango/internal/tui/doctable"
+	"github.com/mrecachinas/tango/internal/tui/jsontree"
+	"github.com/mrecachinas/tango/internal/tui/jsonview"
+	"github.com/mrecachinas/tango/internal/tui/overlay"
+	"github.com/mrecachinas/tango/internal/tui/palette"
+	"github.com/mrecachinas/tango/internal/tui/prompt"
 )
 
 type Model struct {
@@ -38,12 +38,14 @@ type Model struct {
 	typeConfirm                                       *overlay.TypeConfirm
 	confirmation                                      *state.Confirmation
 	spinner                                           spinner.Model
+	spinning                                          bool
 	snapshot                                          metrics.Snapshot
 	overlay                                           string
 	width, height, bodyHeight, sidebarWidth           int
 	expandedHeader                                    bool
 	sidebarOverride                                   *bool
 	docsRev, detailRev, listRev, statsRev, sidebarRev uint64
+	jsonRev                                           uint64 // DetailRevision last laid out as JSON
 	insightsRev                                       uint64
 	pathDB, pathColl                                  string
 	selectedDB, selectedColl                          string
@@ -82,13 +84,12 @@ func New() *Model {
 		spinner: chrome.NewSpinner(), width: 80, height: 24, Exec: tea.ExecProcess,
 		cachedSidebar: map[string]bool{},
 	}
-	m.prompt.SetCandidateStrip(false)
 	m.sync()
 	m.resize()
 	return m
 }
 
-func (m *Model) Init() tea.Cmd { return m.spinner.Tick }
+func (m *Model) Init() tea.Cmd { return nil }
 
 // SetSnapshot is called by the metrics sink through state.Post.
 func (m *Model) SetSnapshot(snapshot metrics.Snapshot) { m.snapshot = snapshot }
@@ -109,7 +110,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		cmd = m.key(msg)
 	case spinner.TickMsg:
-		m.spinner, cmd = m.spinner.Update(msg)
+		// Every tick redraws the screen, so let the spinner stop when idle;
+		// sync starts it again.
+		if _, _, loading := state.Status(); loading == "" {
+			m.spinning = false
+		} else {
+			m.spinner, cmd = m.spinner.Update(msg)
+		}
 	case metrics.Snapshot:
 		m.SetSnapshot(msg)
 	case sidebarSelectDB:
@@ -122,14 +129,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case sidebarBack:
 		db, coll := m.sidebar.Selected()
-		documents.StopLiveMode()
-		state.ClearDocPanel()
-		state.S.CurrentColl = ""
 		if coll != "" {
-			state.S.CurrentDB = db
+			documents.CloseCollection(db)
 			m.sidebar.SelectPath(db, "")
 		} else {
-			state.S.CurrentDB = ""
+			documents.CloseDatabase()
 			m.sidebar.Collapse(db)
 		}
 		state.S.SelectedDB, state.S.SelectedColl = db, ""
@@ -226,6 +230,9 @@ func (m *Model) sync() tea.Cmd {
 	}
 	m.sidebar.SetActive(s.CurrentDB, s.CurrentColl)
 	if m.pathDB != s.CurrentDB || m.pathColl != s.CurrentColl {
+		if s.CurrentDB != "" && m.pathDB != s.CurrentDB {
+			m.sidebar.Expand(s.CurrentDB)
+		}
 		m.sidebar.SelectPath(s.CurrentDB, s.CurrentColl)
 		m.pathDB, m.pathColl = s.CurrentDB, s.CurrentColl
 	}
@@ -250,9 +257,12 @@ func (m *Model) sync() tea.Cmd {
 		m.table.SetEmptyText("No documents")
 	}
 	if !m.initialized || m.detailRev != s.DetailRevision {
-		m.json.SetTokens(s.DetailTokens)
 		m.tree.SetDoc(s.ExpandedDoc)
 		m.detailRev = s.DetailRevision
+	}
+	if s.View == "detail" && m.jsonRev != s.DetailRevision {
+		m.json.SetTokens(s.DetailTokens)
+		m.jsonRev = s.DetailRevision
 	}
 	m.json.SetSearch(s.DocSearchTerm)
 	if !m.initialized || m.listRev != s.ListRevision {
@@ -296,6 +306,10 @@ func (m *Model) sync() tea.Cmd {
 	m.resize()
 	if s.Quit {
 		return tea.Quit
+	}
+	if _, _, loading := state.Status(); loading != "" && !m.spinning {
+		m.spinning = true
+		cmd = tea.Batch(cmd, m.spinner.Tick)
 	}
 	return cmd
 }

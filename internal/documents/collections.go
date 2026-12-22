@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func DropCollectionConfirm() {
 	s := state.S
-	name := state.GetSelectedCollName()
+	name := s.SelectedColl
 	ns := state.Namespace{DB: s.SelectedDB, Coll: name}
 	if ns.DB == "" {
 		ns.DB = s.CurrentDB

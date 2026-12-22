@@ -24,14 +24,14 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
-	"tango/internal/config"
-	"tango/internal/db"
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/mjson"
-	"tango/internal/query"
-	"tango/internal/state"
-	"tango/internal/tui"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/db"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/query"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui"
 )
 
 type env struct {
@@ -223,8 +223,8 @@ func setup(t *testing.T) *env {
 	state.S = &state.AppState{
 		Client: client, GlobalCfg: cfg, HostLabel: label,
 		QueryTimeout: 10 * time.Second, RefreshInterval: 500 * time.Millisecond,
-		SelectedDocs: map[int]bool{}, QueryHistoryIdx: -1,
-		Privileges: privs, ReadOnly: !privs.AnyWrite(), NoKeyset: map[state.Namespace]bool{},
+		SelectedDocs: map[int]bool{},
+		Privileges:   privs, ReadOnly: !privs.AnyWrite(), NoKeyset: map[state.Namespace]bool{},
 	}
 	state.SetSender(nil)
 	e.model = tui.New()
@@ -421,6 +421,54 @@ func TestEndToEnd(t *testing.T) {
 		e.onUI(func() { documents.CollapseDocument() })
 	})
 
+	t.Run("saving an edit doesn't undo a concurrent change", func(t *testing.T) {
+		ctx := context.Background()
+		acct := e.db.Collection("acct")
+		_, _ = acct.InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "balance", Value: 100}, {Key: "note", Value: "old"}})
+		e.openColl("acct")
+		_, _ = acct.UpdateOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "$set", Value: bson.D{{Key: "balance", Value: 5}}}})
+		stored := func() string {
+			var d bson.D
+			_ = acct.FindOne(ctx, bson.D{}).Decode(&d)
+			return mjson.Compact(d)
+		}
+		t.Setenv("VISUAL", `perl -pi -e s/old/new/`)
+		edit := func() {
+			e.onUI(func() { documents.ExpandDocument(0); documents.EditDocument() })
+			e.waitFor("conflict prompt", func() bool { return s.Confirm != nil && s.Confirm.ID == "overwrite" })
+		}
+		edit()
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "old"}` {
+			t.Errorf("stale edit was saved: %s", got)
+		}
+		if scr := e.screen(); !strings.Contains(scr, "Changed: balance") {
+			t.Errorf("prompt doesn't name the changed field:\n%s", scr)
+		}
+		e.key("esc", 0)
+		e.idle()
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "old"}` {
+			t.Errorf("cancelled overwrite was saved: %s", got)
+		}
+
+		// The view now holds the server's version, so editing again just works.
+		e.onUI(func() { documents.EditDocument() })
+		e.waitFor("saved", func() bool { v, _ := mjson.Get(s.ExpandedDoc, "note"); return v == "new" })
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "new"}` {
+			t.Errorf("after re-edit: %s", got)
+		}
+
+		_, _ = acct.ReplaceOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "balance", Value: 7}, {Key: "note", Value: "old"}})
+		t.Setenv("VISUAL", `perl -pi -e s/new/mine/`)
+		edit()
+		e.typeText("overwrite")
+		e.key("enter", 0)
+		e.waitFor("overwritten", func() bool { v, _ := mjson.Get(s.ExpandedDoc, "note"); return v == "mine" })
+		if got := stored(); got != `{"_id": 1, "balance": 5, "note": "mine"}` {
+			t.Errorf("after overwrite: %s", got)
+		}
+		e.onUI(func() { documents.CollapseDocument() })
+	})
+
 	t.Run("document text is not interpreted as markup", func(t *testing.T) {
 		e.openColl("items")
 		e.key("rune", 'W')
@@ -573,6 +621,118 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("a second n while a page loads doesn't mislabel it", func(t *testing.T) {
+		e.openColl("big")
+		e.onUI(func() { documents.NextPage(); documents.NextPage() })
+		e.idle()
+		v := e.snap()
+		if i, _ := mjson.Get(v.CurrentDocs[0], "i"); v.CurrentPage != 1 || i != int32(state.PageSize) {
+			t.Errorf("page %d starts at i=%v", v.CurrentPage, i)
+		}
+	})
+
+	t.Run("a failed page load stays on the loaded page", func(t *testing.T) {
+		e.openColl("big")
+		e.query(`{$expr: {$gte: ["$i", 0]}}`)
+		var page int
+		e.onUI(func() {
+			s.CurrentFilter = bson.D{{Key: "$bad", Value: 1}}
+			documents.NextPage()
+		})
+		e.waitFor("error", func() bool { return s.View == "detail" })
+		e.onUI(func() { page = s.CurrentPage })
+		if page != 0 {
+			t.Errorf("CurrentPage = %d after the load failed", page)
+		}
+	})
+
+	t.Run("a late result doesn't replace what the user opened since", func(t *testing.T) {
+		e.openColl("a")
+		slow := `{$match: {$expr: {$function: {body: "function(){sleep(200);return true}", args: [], lang: "js"}}}}`
+		e.onUI(func() { query.ExecuteQuery(`db.b.aggregate([` + slow + `])`) })
+		e.openColl("live")
+		if v := e.snap(); v.CurrentColl != "live" || v.DocsNS.Coll != "live" {
+			t.Errorf("current %s, showing %s", v.CurrentColl, v.DocsNS)
+		}
+		e.query(`db.b.aggregate([` + slow + `])`)
+		if v := e.snap(); v.DocsNS.Coll != "b" {
+			t.Errorf("result of the latest query not shown: %s", v.DocsNS)
+		}
+	})
+
+	t.Run("live mode doesn't recount a filtered query on every tick", func(t *testing.T) {
+		ctx := context.Background()
+		e.openColl("big")
+		e.query(`{i: {$gte: 5}}`)
+		if err := e.db.RunCommand(ctx, bson.D{{Key: "profile", Value: 2}}).Err(); err != nil {
+			t.Skip("profiler unavailable:", err)
+		}
+		e.onUI(func() { s.LiveInterval = 100 * time.Millisecond; documents.StartLiveMode() })
+		e.pump(1500 * time.Millisecond)
+		e.onUI(func() { documents.StopLiveMode() })
+		e.idle()
+		_ = e.db.RunCommand(ctx, bson.D{{Key: "profile", Value: 0}}).Err()
+		finds, counts := e.count("system.profile", bson.D{{Key: "command.find", Value: "big"}}), e.count("system.profile", bson.D{{Key: "command.aggregate", Value: "big"}})
+		_ = e.db.Collection("system.profile").Drop(ctx)
+		if finds < 4 || counts > 1 {
+			t.Errorf("%d page loads ran %d counts", finds, counts)
+		}
+		if v := e.snap(); !v.TotalKnown || v.TotalDocs != 19995 {
+			t.Errorf("total = %d (known %v)", v.TotalDocs, v.TotalKnown)
+		}
+	})
+
+	t.Run("a failing live query doesn't take over the view", func(t *testing.T) {
+		e.openColl("a")
+		e.onUI(func() {
+			s.CurrentFilter = bson.D{{Key: "$bad", Value: 1}}
+			s.LiveInterval = 100 * time.Millisecond
+			documents.StartLiveMode()
+		})
+		e.waitFor("error", func() bool { flash, isErr, _ := state.Status(); return isErr && strings.Contains(flash, "$bad") })
+		var view string
+		e.onUI(func() { view = s.View; documents.StopLiveMode() })
+		if view != "list" {
+			t.Errorf("view = %q", view)
+		}
+		e.idle()
+	})
+
+	t.Run("esc on another database's collection switches to that database", func(t *testing.T) {
+		ctx := context.Background()
+		other := e.client.Database(e.dbName + "_other")
+		if _, err := other.Collection("zzz").InsertOne(ctx, bson.D{{Key: "x", Value: 1}}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = other.Drop(ctx) }()
+		e.onUI(func() { documents.LoadDatabases(nil) })
+		e.idle()
+		for _, name := range []string{other.Name(), e.dbName} {
+			e.onUI(func() { documents.SelectDatabase(name, nil) })
+			e.idle()
+		}
+		e.onUI(func() { s.Focus, s.SelectedDB, s.SelectedColl = "sidebar", other.Name(), "zzz" })
+		e.key("esc", 0)
+		e.idle()
+		names := func() (out []string) {
+			e.onUI(func() {
+				for _, c := range s.AllCollItems {
+					out = append(out, c.Name)
+				}
+			})
+			return out
+		}
+		if got := names(); s.CurrentDB != other.Name() || len(got) != 1 || got[0] != "zzz" {
+			t.Errorf("current %s lists %v", s.CurrentDB, got)
+		}
+		e.key("esc", 0)
+		if got := names(); s.CurrentDB != "" || len(got) != 0 {
+			t.Errorf("after leaving the database: current %q lists %v", s.CurrentDB, got)
+		}
+		e.onUI(func() { documents.SelectDatabase(e.dbName, nil) })
+		e.idle()
+	})
+
 	t.Run("skip paging over mixed _id types sees every document", func(t *testing.T) {
 		e.openColl("mixed")
 		e.query(`{v: {$gte: 0}}`)
@@ -592,6 +752,20 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("keyset=%v total=%d", v.KeysetMode, v.TotalDocs)
 		}
 		e.query("")
+	})
+
+	t.Run("inserts don't shift the pages of a sorted query", func(t *testing.T) {
+		e.openColl("big")
+		e.query(`db.big.find({}).sort({i: -1})`)
+		_, _ = e.db.Collection("big").InsertOne(context.Background(), bson.D{{Key: "_id", Value: primitive.NewObjectIDFromTimestamp(time.Now().Add(time.Hour))}, {Key: "i", Value: int32(99999)}})
+		e.onUI(func() { documents.NextPage() })
+		e.idle()
+		if i, _ := mjson.Get(e.snap().CurrentDocs[0], "i"); i != int32(19999-state.PageSize) {
+			t.Errorf("page 2 starts at i=%v", i)
+		}
+		_, _ = e.db.Collection("big").DeleteOne(context.Background(), bson.D{{Key: "i", Value: int32(99999)}})
+		e.query("")
+		e.query(":sort")
 	})
 
 	t.Run("projection applies on the keyset path", func(t *testing.T) {
@@ -700,13 +874,13 @@ func TestEndToEnd(t *testing.T) {
 		}
 		e.key("esc", 0)
 
-		// E explains the page as the list fetched it: the snapshot cap on _id
-		// makes the planner walk the _id index and filter i after fetching.
+		// E explains the page as the list fetched it. The first page runs the
+		// filter alone, so the advice is about the user's query.
 		e.query(`{i: 7}`)
 		e.key("rune", 'E')
 		e.waitFor("explain current", func() bool { return s.View == "detail" && strings.HasPrefix(s.DetailTitle, "Explain") })
 		text = detailText()
-		for _, want := range []string{"executionStats", `"$not": {"$gt"`, "IXSCAN _id_", "20,000:1"} {
+		for _, want := range []string{"executionStats", `db.big.find({"i": 7}).limit(`, "COLLSCAN", `db.big.createIndex({"i": 1})`} {
 			if !strings.Contains(text, want) {
 				t.Errorf("E report lacks %q:\n%s", want, text)
 			}

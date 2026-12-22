@@ -1,6 +1,6 @@
 package documents
 
-import "tango/internal/state"
+import "github.com/mrecachinas/tango/internal/state"
 
 func StartDocSearch() {
 	s := state.S

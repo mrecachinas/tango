@@ -6,7 +6,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func pageFindJSON(t *testing.T, st *state.AppState) string {
@@ -43,6 +43,16 @@ func TestCurrentPageFind_SnapshotSkip(t *testing.T) {
 	})
 	want := `{"find":"c","filter":{"$and":[{"i":7},{"_id":{"$not":{"$gt":9}}}]},"sort":{"i":1},"skip":` +
 		strconv.Itoa(state.PageSize) + `,"limit":` + strconv.Itoa(state.PageSize) + `}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestCurrentPageFind_UnsortedHasNoSnapshotCap(t *testing.T) {
+	got := pageFindJSON(t, &state.AppState{
+		CurrentDB: "d", CurrentColl: "c", CurrentPage: 1, SnapshotID: int32(9), CurrentFilter: bson.D{{Key: "i", Value: int32(7)}},
+	})
+	want := `{"find":"c","filter":{"i":7},"skip":` + strconv.Itoa(state.PageSize) + `,"limit":` + strconv.Itoa(state.PageSize) + `}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

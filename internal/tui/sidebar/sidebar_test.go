@@ -10,9 +10,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme"
-	"tango/internal/theme/themetest"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme/themetest"
 )
+
+// Rows returns a copy of the visible rows.
+func (m *Model) Rows() []Row {
+	m.refresh()
+	rows := append([]Row(nil), m.rows...)
+	for i := range rows {
+		rows[i].MatchedIndexes = append([]int(nil), rows[i].MatchedIndexes...)
+	}
+	return rows
+}
 
 func press(s string) tea.KeyPressMsg {
 	codes := map[string]rune{
@@ -379,7 +389,7 @@ func TestCursorAndActiveStyles(t *testing.T) {
 	if !strings.Contains(tokens[1], "e") || !strings.Contains(tokens[1], "\x1b[48;2;43;48;56m") {
 		t.Fatal("active collection characters must retain accent/bold and cursor background")
 	}
-	if rowStyle(theme.Current().Muted, true).GetBackground() != theme.Current().CursorRow.GetBackground() {
+	if theme.Current().Row(theme.Current().Muted, true).GetBackground() != theme.Current().CursorRow.GetBackground() {
 		t.Fatal("muted count must carry cursor background")
 	}
 	themetest.Cursor(t, tokens[1], m.width)

@@ -2,15 +2,17 @@ package documents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func shellescape(s string) string {
@@ -66,11 +68,11 @@ func DeleteDocumentConfirm() {
 		}
 		ids = append(ids, id)
 	}
-	text := fmt.Sprintf("Delete %d selected documents from %s?", len(ids), ns)
+	id, text := "delete-many", fmt.Sprintf("Delete %d selected documents from %s?", len(ids), ns)
 	if len(ids) == 1 {
-		text = fmt.Sprintf("Delete this document from %s?\n_id: %s", ns, truncate(mjson.Compact(ids[0]), 200))
+		id, text = "delete", fmt.Sprintf("Delete this document from %s?\n_id: %s", ns, truncate(mjson.Compact(ids[0]), 200))
 	}
-	confirm("delete", text, "", func() { deleteByIDs(ns, ids) })
+	confirm(id, text, "", func() { deleteByIDs(ns, ids) })
 }
 
 func deleteByIDs(ns state.Namespace, ids bson.A) {
@@ -168,10 +170,15 @@ func runEditor(text string, done func(string, error)) {
 
 // editText runs the editor on text and parses the result, offering to
 // re-open the editor (with the user's text intact) when it doesn't parse.
+// Leaving the file unchanged or empty cancels.
 func editText(text, original string, onDoc func(bson.D)) {
 	runEditor(text, func(edited string, err error) {
 		if err != nil {
 			state.ShowError(err.Error())
+			return
+		}
+		if strings.TrimSpace(edited) == "" {
+			state.FlashStatus("Cancelled: the file was left empty")
 			return
 		}
 		if original != "" && strings.TrimSpace(edited) == strings.TrimSpace(original) {
@@ -219,19 +226,49 @@ func EditDocument() {
 				repl = append(repl, e)
 			}
 		}
-		saveDocument(ns, id, repl)
+		saveDocument(ns, id, doc, repl)
 	})
 }
 
-func saveDocument(ns state.Namespace, id interface{}, repl bson.D) {
+// unchangedFilter matches the document only while it still equals loaded, so
+// a save can't undo changes made on the server since then. It compares with
+// $cmp because MongoDB 4.4 fails to optimize {$eq: ["$$ROOT", constant]}.
+func unchangedFilter(id interface{}, loaded bson.D) bson.D {
+	cmp := bson.D{{Key: "$cmp", Value: bson.A{"$$ROOT", bson.D{{Key: "$literal", Value: loaded}}}}}
+	return bson.D{
+		{Key: "_id", Value: id},
+		{Key: "$expr", Value: bson.D{{Key: "$eq", Value: bson.A{cmp, 0}}}},
+	}
+}
+
+// changedFields lists the top-level fields that differ between two versions.
+func changedFields(before, after bson.D) []string {
+	var out []string
+	for _, e := range before {
+		if v, ok := mjson.Get(after, e.Key); !ok || mjson.Compact(v) != mjson.Compact(e.Value) {
+			out = append(out, e.Key)
+		}
+	}
+	for _, e := range after {
+		if _, ok := mjson.Get(before, e.Key); !ok {
+			out = append(out, e.Key)
+		}
+	}
+	return out
+}
+
+// saveDocument replaces the document with repl if it still equals loaded,
+// the version repl was edited from. If it changed meanwhile, the user decides
+// whether to overwrite it.
+func saveDocument(ns state.Namespace, id interface{}, loaded, repl bson.D) {
 	s := state.S
 	coll := s.Client.Database(ns.DB).Collection(ns.Coll)
-	filter := bson.D{{Key: "_id", Value: id}}
 	state.Async("Saving document", func(ctx context.Context) func() {
-		res, err := coll.ReplaceOne(ctx, filter, repl)
-		var updated bson.D
-		if err == nil && res.MatchedCount > 0 {
-			_ = coll.FindOne(ctx, filter).Decode(&updated)
+		res, err := coll.ReplaceOne(ctx, unchangedFilter(id, loaded), repl)
+		var current bson.D
+		var readErr error
+		if err == nil {
+			readErr = coll.FindOne(ctx, bson.D{{Key: "_id", Value: id}}).Decode(&current)
 		}
 		return func() {
 			if err != nil {
@@ -239,26 +276,45 @@ func saveDocument(ns state.Namespace, id interface{}, repl bson.D) {
 				return
 			}
 			if res.MatchedCount == 0 {
-				state.ShowError("The document no longer exists (it may have been deleted); nothing was saved.")
+				switch {
+				case errors.Is(readErr, mongo.ErrNoDocuments):
+					state.ShowError("The document no longer exists (it may have been deleted); nothing was saved.")
+				case readErr != nil:
+					state.ShowError("The document changed since it was loaded, so nothing was saved. Re-reading it failed: " + readErr.Error())
+				default:
+					showUpdated(current, ns)
+					what := "field order"
+					if fields := changedFields(loaded, current); len(fields) > 0 {
+						what = truncate(strings.Join(fields, ", "), 200)
+					}
+					confirm("overwrite", fmt.Sprintf("This document in %s changed on the server after you opened it, so your edit was not saved. Changed: %s", ns, what),
+						"overwrite", func() { saveDocument(ns, id, current, repl) })
+				}
 				return
 			}
 			state.FlashStatus("Document updated")
-			if updated != nil && s.ExpandedNS == ns {
-				if s.View == "detail" || s.View == "tree" {
-					showDocument(updated, ns, true)
-				}
+			if readErr == nil {
+				showUpdated(current, ns)
 			}
-			if s.DocsNS != ns {
-				return
-			}
-			if updated != nil {
-				replaceDocByID(updated)
-			}
-			if s.ResultLabel == "" {
+			if s.DocsNS == ns && s.ResultLabel == "" {
 				ReloadDocuments()
 			}
 		}
 	})
+}
+
+// showUpdated replaces doc's previous version wherever it is on screen.
+func showUpdated(doc bson.D, ns state.Namespace) {
+	s := state.S
+	if s.ExpandedNS == ns && (s.View == "detail" || s.View == "tree") {
+		shown, ok := idKey(s.ExpandedDoc)
+		if key, _ := idKey(doc); ok && shown == key {
+			showDocument(doc, ns, true)
+		}
+	}
+	if s.DocsNS == ns {
+		replaceDocByID(doc)
+	}
 }
 
 // replaceDocByID updates a document in the loaded result set in place.

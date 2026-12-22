@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"tango/internal/state"
-	"tango/internal/tui/sidebar"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/sidebar"
 )
 
 type sidebarModel = sidebar.Model

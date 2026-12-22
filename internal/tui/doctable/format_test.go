@@ -9,8 +9,8 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 func TestCellFormatting(t *testing.T) {
@@ -124,7 +124,7 @@ func TestCellSemanticStylesAndCursorBackground(t *testing.T) {
 	} {
 		c := formatCell(test.value, true, false)
 		for _, cursor := range []bool{false, true} {
-			expected := tokenStyle(th, test.style)
+			expected := th.Token(test.style)
 			if cursor {
 				expected = expected.Inherit(th.CursorRow)
 			}

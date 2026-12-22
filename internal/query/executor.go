@@ -12,9 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/documents"
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 const maxResultCap = 10000
@@ -30,7 +30,7 @@ func setBrowseQuery(filter, projection, sort bson.D, skip, limit int64) {
 	s.CurrentPage = 0
 	s.PageStarts = nil
 	s.SnapshotID = nil
-	s.CountDirty = true
+	s.CountDirty, s.TotalKnown = true, false
 	documents.LoadDocuments()
 }
 
@@ -50,7 +50,6 @@ func ExecuteQuery(queryStr string) {
 	}
 
 	state.AddToQueryHistory(queryStr)
-	s.QueryHistoryIdx = -1
 
 	if strings.HasPrefix(queryStr, ":") {
 		executeCommand(queryStr[1:])
@@ -66,7 +65,7 @@ func ExecuteQuery(queryStr string) {
 		state.ShowError("Select a database and collection first,\nor use db.collection.find({...})")
 		return
 	}
-	filter, err := parseFilter(queryStr)
+	filter, err := mjson.ParseDoc(queryStr)
 	if err != nil {
 		state.ShowError(fmt.Sprintf("Invalid filter: %s\n\nTry: {key: \"value\"} or db.collection.find({key: \"value\"})", err))
 		return
@@ -202,7 +201,7 @@ func runParsed(q shellQuery) error {
 		if len(proj) > 0 {
 			opts.SetProjection(proj)
 		}
-		state.AsyncTimeout("Executing findOne", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Executing findOne", timeout, func(ctx context.Context) func() {
 			var doc bson.D
 			err := coll.FindOne(ctx, filter, opts).Decode(&doc)
 			return func() {
@@ -230,7 +229,7 @@ func runParsed(q shellQuery) error {
 		if filter == nil {
 			filter = bson.D{}
 		}
-		state.AsyncTimeout("Counting", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Counting", timeout, func(ctx context.Context) func() {
 			n, err := coll.CountDocuments(ctx, filter)
 			return func() {
 				if err != nil {
@@ -245,7 +244,7 @@ func runParsed(q shellQuery) error {
 		if err := maxArgs(q, 0); err != nil {
 			return err
 		}
-		state.AsyncTimeout("Counting", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Counting", timeout, func(ctx context.Context) func() {
 			n, err := coll.EstimatedDocumentCount(ctx)
 			return func() {
 				if err != nil {
@@ -289,15 +288,15 @@ func runParsed(q shellQuery) error {
 		if writes && !state.CheckWrite(state.ActInsert, target) {
 			return nil
 		}
-		state.AsyncTimeout("Running aggregation", timeout, func(ctx context.Context) func() {
+		if writes {
+			runWritingPipeline(coll, pipeline, opts, target, timeout)
+			return nil
+		}
+		state.AsyncOpen("Running aggregation", timeout, func(ctx context.Context) func() {
 			docs, capped, err := aggregate(ctx, coll, pipeline, opts)
 			return func() {
 				if err != nil {
 					state.ShowError("aggregate error: " + err.Error())
-					return
-				}
-				if writes {
-					state.ShowMessage(" aggregate ", "Pipeline wrote its output to "+target.String())
 					return
 				}
 				if len(docs) == 0 {
@@ -330,7 +329,7 @@ func runParsed(q shellQuery) error {
 		if filter == nil {
 			filter = bson.D{}
 		}
-		state.AsyncTimeout("Running distinct", timeout, func(ctx context.Context) func() {
+		state.AsyncOpen("Running distinct", timeout, func(ctx context.Context) func() {
 			values, err := coll.Distinct(ctx, field, filter)
 			return func() {
 				if err != nil {
@@ -353,6 +352,28 @@ func runParsed(q shellQuery) error {
 		return fmt.Errorf("unsupported method: %s\n\nSupported: find, findOne, count, countDocuments, estimatedDocumentCount, aggregate, distinct", q.Method)
 	}
 	return nil
+}
+
+// runWritingPipeline runs a pipeline ending in $out or $merge. Its outcome is
+// always reported, in the status bar if the user has opened something else.
+func runWritingPipeline(coll *mongo.Collection, p mongo.Pipeline, opts *options.AggregateOptions, target state.Namespace, timeout time.Duration) {
+	superseded := state.BeginOpen()
+	state.AsyncTimeout("Running aggregation", timeout, func(ctx context.Context) func() {
+		_, _, err := aggregate(ctx, coll, p, opts)
+		return func() {
+			done := "Pipeline wrote its output to " + target.String()
+			switch {
+			case err != nil && superseded():
+				state.FlashError("aggregate error: " + err.Error())
+			case err != nil:
+				state.ShowError("aggregate error: " + err.Error())
+			case superseded():
+				state.FlashStatus(done)
+			default:
+				state.ShowMessage(" aggregate ", done)
+			}
+		}
+	})
 }
 
 // outputTarget reports the namespace written by a trailing $out/$merge stage.
@@ -410,23 +431,15 @@ func aggregate(ctx context.Context, coll *mongo.Collection, p mongo.Pipeline, op
 	return docs, false, cur.Err()
 }
 
-// GetAutocompleteSuggestions returns raw query/command completions.
+// GetAutocompleteSuggestions returns completions for a query, or for a command
+// when the text starts with a colon.
 func GetAutocompleteSuggestions(currentText string) []string {
-	return rawSuggestions(currentText)
-}
-
-// SuggestionText returns the raw text for an autocomplete entry.
-func SuggestionText(entry string) string {
-	return entry
-}
-
-func rawSuggestions(currentText string) []string {
 	s := state.S
-	text := strings.TrimSpace(currentText)
-
+	text := strings.TrimLeft(currentText, " ")
 	if strings.HasPrefix(text, ":") {
-		return getCommandSuggestions(text[1:])
+		return getCommandSuggestions(text[1:]) // ":use " completes names, ":use" the command
 	}
+	text = strings.TrimSpace(text)
 	if strings.Contains(text, "(") {
 		return nil
 	}
@@ -455,7 +468,7 @@ func rawSuggestions(currentText string) []string {
 	return suggestions
 }
 
-func showPanel(_ string) {
+func showSidebar() {
 	s := state.S
 	s.WideMode = false
 	s.Focus = "sidebar"
@@ -570,13 +583,13 @@ func executeCommand(cmd string) {
 
 	case "use", "database", "db":
 		if len(args) < 1 {
-			showPanel("databases")
+			showSidebar()
 			return
 		}
 		documents.SelectDatabase(args[0], nil)
 
 	case "databases", "dbs":
-		showPanel("databases")
+		showSidebar()
 
 	case "collection", "coll":
 		if s.CurrentDB == "" {
@@ -584,7 +597,7 @@ func executeCommand(cmd string) {
 			return
 		}
 		if len(args) < 1 {
-			showPanel("collections")
+			showSidebar()
 			return
 		}
 		documents.SelectCollection(args[0])
@@ -594,7 +607,7 @@ func executeCommand(cmd string) {
 			state.ShowError("Select a database first")
 			return
 		}
-		showPanel("collections")
+		showSidebar()
 
 	case "refresh":
 		documents.Refresh()
@@ -673,6 +686,7 @@ func getCommandSuggestions(partial string) []string {
 	for id := range s.StatsOps {
 		ops = append(ops, id)
 	}
+	sort.Strings(ops)
 	var shapes []string
 	for id := range s.InsightsQueries {
 		shapes = append(shapes, id)

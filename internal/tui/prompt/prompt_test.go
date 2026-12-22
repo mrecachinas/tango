@@ -50,7 +50,7 @@ func checkDimensions(t *testing.T, m *Model) {
 func TestActiveInputEvents(t *testing.T) {
 	for _, kind := range []Kind{Query, Command, Search} {
 		m := New(kind, "/ ", "Query…")
-		m.SetSize(30, 2)
+		m.SetWidth(30)
 		if m.Active() || m.View() != "" || m.Handles(key('x', "x")) {
 			t.Fatal("new prompt must be inactive")
 		}
@@ -73,7 +73,7 @@ func TestActiveInputEvents(t *testing.T) {
 
 func TestHistoryRestoresDraft(t *testing.T) {
 	m := New(Query, "/ ", "")
-	m.SetSize(40, 1)
+	m.SetWidth(40)
 	m.SetHistory([]string{"one", "two", "three"})
 	m.SetText("draft")
 	m.Focus()
@@ -99,18 +99,16 @@ func TestHistoryRestoresDraft(t *testing.T) {
 	}
 }
 
-func TestCompletionCyclingAndMapping(t *testing.T) {
+func TestCompletionCycling(t *testing.T) {
 	m := New(Query, "/ ", "Query…")
-	m.SetSize(50, 2)
-	mapping := map[string]string{}
+	m.SetWidth(50)
 	calls := 0
-	m.SetCompletion(func(text string) []string {
+	m.SetCompletion(func(string) []string {
 		calls++
-		mapping = map[string]string{"escaped1": "db.one", "escaped2": "db.two", "escaped3": "db.three"}
-		return []string{"escaped1", "escaped2", "escaped3", "escaped1"}
-	}, func(candidate string) string { return mapping[candidate] })
+		return []string{"db.one", "db.two", "db.three", "db.one"}
+	})
 	m.Focus()
-	if got := strings.Join(m.Candidates(), ","); got != "db.one,db.two,db.three" {
+	if got := strings.Join(m.candidates, ","); got != "db.one,db.two,db.three" {
 		t.Fatal(got)
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "db.one") {
@@ -142,9 +140,9 @@ func TestShiftTabStartsWithLastCandidate(t *testing.T) {
 	}
 }
 
-func TestGhostTextWithoutStrip(t *testing.T) {
+func TestGhostText(t *testing.T) {
 	m := New(Query, "/ ", "placeholder")
-	m.SetSize(30, 1)
+	m.SetWidth(30)
 	m.SetText("db.")
 	m.SetCompletion(func(string) []string { return []string{"db.orders.find("} })
 	m.Focus()
@@ -166,14 +164,8 @@ func TestDimensionsAndConfiguration(t *testing.T) {
 	m.SetCompletion(func(string) []string { return []string{"界界👩‍💻abcdef", "two", "three"} })
 	m.Focus()
 	for _, w := range []int{0, 1, 2, 3, 4, 7, 15, 30} {
-		for _, h := range []int{0, 1, 2, 9} {
-			m.SetSize(w, h)
-			checkDimensions(t, m)
-		}
-	}
-	m.SetCandidateStrip(false)
-	if m.Height() != 1 {
-		t.Fatal("disabled strip still visible")
+		m.SetWidth(w)
+		checkDimensions(t, m)
 	}
 	m.SetKind(Command)
 	m.SetPrefix(": ")

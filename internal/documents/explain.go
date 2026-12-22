@@ -7,8 +7,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/advisor"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/advisor"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 // Explain runs explain for op in db and shows the analysis in the detail view.
@@ -22,7 +22,7 @@ func Explain(db string, op advisor.Op, verbosity, queryText string) {
 		timeout = defaultExplainTimeout
 	}
 	from := s.View
-	state.AsyncTimeout("Explaining "+op.Kind, 3*timeout, func(ctx context.Context) func() {
+	state.AsyncOpen("Explaining "+op.Kind, 3*timeout, func(ctx context.Context) func() {
 		database := client.Database(db)
 		var raw bson.D
 		err := database.RunCommand(ctx, op.ExplainCommand(verbosity, (2*timeout).Milliseconds())).Decode(&raw)

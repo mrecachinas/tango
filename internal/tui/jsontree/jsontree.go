@@ -5,20 +5,21 @@ package jsontree
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
+
+// maxRowText is how many characters of a value a row keeps, more than any
+// terminal is wide. The JSON view shows values in full.
+const maxRowText = 1000
 
 type KeyMap struct {
 	Up, Down, First, Last, HalfUp, HalfDown, PageUp, PageDown key.Binding
@@ -160,10 +161,10 @@ func buildNode(name, path string, value interface{}, parent *node) *node {
 		object = value
 		n.container = true
 	case bson.M:
-		object = orderedMap(value)
+		object = mjson.MapToD(value)
 		n.container = true
 	case map[string]interface{}:
-		object = orderedMap(value)
+		object = mjson.MapToD(value)
 		n.container = true
 	case bson.A:
 		array = value
@@ -191,21 +192,11 @@ func buildNode(name, path string, value interface{}, parent *node) *node {
 	}
 	if !n.container {
 		n.tokens = mjson.Tokens(value, false)
+		for i := range n.tokens {
+			n.tokens[i].Text = theme.PlainLine(theme.Clip(n.tokens[i].Text, maxRowText))
+		}
 	}
 	return n
-}
-
-func orderedMap(value map[string]interface{}) bson.D {
-	keys := make([]string, 0, len(value))
-	for k := range value {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make(bson.D, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, bson.E{Key: k, Value: value[k]})
-	}
-	return out
 }
 
 func setExpanded(n *node, expanded bool) {
@@ -287,7 +278,7 @@ func (m *Model) View() string {
 		} else if m.root == nil && y == 0 {
 			line = theme.Current().Faint.Render("No document")
 		}
-		lines[y] = fitWidth(line, m.width)
+		lines[y] = theme.FitWidth(line, m.width)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -295,10 +286,7 @@ func (m *Model) View() string {
 func (m *Model) renderRow(row row, selected bool) string {
 	t := theme.Current()
 	styled := func(style lipgloss.Style, text string) string {
-		if selected {
-			style = style.Inherit(t.CursorRow)
-		}
-		return style.Render(text)
+		return t.Row(style, selected).Render(text)
 	}
 	n := row.node
 	var b strings.Builder
@@ -312,7 +300,7 @@ func (m *Model) renderRow(row row, selected bool) string {
 	}
 	b.WriteString(styled(t.Muted, marker))
 	if n.parent != nil {
-		b.WriteString(styled(t.JSONKey, cleanLine(n.key)))
+		b.WriteString(styled(t.JSONKey, theme.PlainLine(n.key)))
 		b.WriteString(styled(t.JSONPunct, ": "))
 	}
 	if n.container {
@@ -326,47 +314,12 @@ func (m *Model) renderRow(row row, selected bool) string {
 		b.WriteString(styled(t.Muted, count))
 	} else {
 		for _, token := range n.tokens {
-			style := t.Text
-			switch token.Kind {
-			case mjson.Key:
-				style = t.JSONKey
-			case mjson.String:
-				style = t.JSONString
-			case mjson.Number:
-				style = t.JSONNumber
-			case mjson.Bool:
-				style = t.JSONBool
-			case mjson.Null:
-				style = t.JSONNull
-			case mjson.Helper:
-				style = t.JSONHelper
-			case mjson.Punct:
-				style = t.JSONPunct
-			case mjson.Error:
-				style = t.JSONError
-			}
-			b.WriteString(styled(style, cleanLine(token.Text)))
+			b.WriteString(styled(t.Token(token.Kind), token.Text))
 		}
 	}
-	line := fitWidth(b.String(), m.width)
+	line := theme.FitWidth(b.String(), m.width)
 	if selected {
 		line = theme.CursorLine(line, m.width)
 	}
 	return line
-}
-
-func cleanLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-
-		return r
-	}, ansi.Strip(s))
-}
-
-func fitWidth(s string, w int) string {
-	s = theme.FitWidth(s, w)
-	// Truncation at a double-width rune can leave one unused cell.
-	return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
 }

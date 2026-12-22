@@ -2,7 +2,6 @@ package advisor
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -39,32 +38,6 @@ func loadInsights(t *testing.T, version string) InsightsInput {
 		})
 	}
 	return in
-}
-
-func TestDumpInsights(t *testing.T) {
-	if os.Getenv("DUMP") == "" {
-		t.Skip("set DUMP=1 to print insights")
-	}
-	for _, v := range []string{"7", "8"} {
-		ins := Analyze(loadInsights(t, v))
-		fmt.Printf("===== mongo %s: level %d, %d entries\n", v, ins.ProfileLevel, ins.ProfileEntries)
-		for _, r := range ins.Recommendations {
-			fmt.Printf("[%d] %s\n    %s\n    %s %v\n", r.Severity, r.Title, strings.ReplaceAll(r.Detail, "\n", "\n    "), r.Command, r.Refs)
-		}
-		for _, s := range ins.Shapes {
-			fmt.Printf("%-4s %-12s n=%d total=%s max=%s docs=%d keys=%d ret=%d plan=%q scan=%v %s\n",
-				s.ID, s.NS, s.Count, Millis(s.TotalMs), Millis(s.MaxMs), s.Docs, s.Keys, s.Returned, s.PlanSummary, s.CollScan, s.Shape)
-		}
-		for _, h := range ins.Hot {
-			fmt.Printf("hot %+v\n", h)
-		}
-		for _, u := range ins.Indexes {
-			fmt.Printf("idx %s.%s %s ops=%d size=%s unused=%v redundant=%q\n", u.Coll, u.Name, u.Keys, u.Ops, Bytes(u.Size), u.Unused(), u.RedundantWith)
-		}
-		for _, o := range ins.Running {
-			fmt.Printf("run %+v\n", o)
-		}
-	}
 }
 
 func findRec(recs []Recommendation, substr string) *Recommendation {
@@ -331,11 +304,6 @@ func TestInsightsUnknownCatalog(t *testing.T) {
 		}
 		if r := findRec(ins.Recommendations, c.id+" scans "+c.coll+", whose indexes weren't read"); r == nil || r.Command != ":explain "+c.id {
 			t.Errorf("%s: unknown catalog rec = %+v", c.coll, r)
-		}
-	}
-	for _, s := range ins.Shapes {
-		if s.NS != "d.known" && s.Missing != nil {
-			t.Errorf("%s: Missing set without a catalog: %+v", s.NS, s.Missing)
 		}
 	}
 }

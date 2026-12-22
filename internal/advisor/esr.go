@@ -6,6 +6,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // Key is one field of an index key pattern. Dir is 1 or -1 for ordinary
@@ -101,7 +103,7 @@ func KeysDoc(keys []Key) bson.D {
 }
 
 // KeysString renders keys like {a: 1, b: -1}.
-func KeysString(keys []Key) string { return compact(KeysDoc(keys), 0) }
+func KeysString(keys []Key) string { return mjson.Compact(KeysDoc(keys)) }
 
 func (ix Index) usable(sparseOK bool) bool {
 	if ix.Hidden || ix.Partial || ix.Special || ix.Collation {
@@ -227,6 +229,31 @@ func (p *preds) collect(filter bson.D) {
 			}
 			p.add(e.Key, p.classify(e.Key, e.Value))
 			p.present[e.Key] = p.present[e.Key] || excludesMissing(e.Value)
+			p.collectElem(e.Key, e.Value)
+		}
+	}
+}
+
+// collectElem adds the conditions $elemMatch puts on fields of array elements.
+// Those are indexed by full path: {items: {$elemMatch: {sku: 1}}} needs an
+// index on items.sku, not items.
+func (p *preds) collectElem(field string, v interface{}) {
+	for _, op := range toD(v) {
+		if op.Key != "$elemMatch" {
+			continue
+		}
+		elem := newPreds()
+		elem.collect(toD(op.Value))
+		for _, f := range elem.order {
+			path := field + "." + f
+			p.add(path, elem.cls[f])
+			p.present[path] = p.present[path] || elem.present[f]
+		}
+		for _, n := range elem.notes {
+			p.note(n)
+		}
+		if elem.or != nil {
+			p.note("$or inside $elemMatch on " + field + " is not analyzed.")
 		}
 	}
 }
@@ -255,8 +282,14 @@ func (p *preds) classify(field string, v interface{}) class {
 		for _, op := range d {
 			c := clsLow
 			switch op.Key {
-			case "$eq", "$all", "$elemMatch":
+			case "$eq", "$all":
 				c = clsEq
+			case "$elemMatch":
+				elem := toD(op.Value)
+				if !isOps(elem) {
+					continue // conditions on element fields; see collectElem
+				}
+				c = p.classify(field, elem)
 			case "$in":
 				if len(toArr(op.Value)) <= 1 {
 					c = clsEq
@@ -276,7 +309,7 @@ func (p *preds) classify(field string, v interface{}) class {
 				case primitive.Regex:
 					c = regexClass(r.Pattern, r.Options+options)
 				}
-			case "$options", "$comment":
+			case "$options", "$comment", "$and", "$or", "$nor":
 				continue
 			case "$near", "$nearSphere", "$geoWithin", "$geoIntersects":
 				p.note("Geospatial operators on " + field + " need a 2dsphere/2d index.")

@@ -10,11 +10,10 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Entry struct {
@@ -68,6 +67,7 @@ type Model struct {
 	filter                        string
 	filtering                     bool
 	focused                       bool
+	stale                         bool // rows need rebuilding; see refresh
 }
 
 func New() *Model {
@@ -79,46 +79,48 @@ func New() *Model {
 
 func (m *Model) SetSize(w, h int) {
 	m.width, m.height = max(0, w), max(0, h)
+	m.refresh()
 	m.ensureVisible()
+}
+
+// refresh rebuilds the rows if the tree changed. Setters only mark them stale,
+// so updating many databases at once costs a single rebuild.
+func (m *Model) refresh() {
+	if m.stale {
+		m.stale = false
+		m.rebuild()
+	}
 }
 
 func (m *Model) SetDatabases(entries []Entry) {
 	m.databases = append([]Entry(nil), entries...)
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetCollections(db string, entries []Entry) {
 	m.collections[db] = append([]Entry(nil), entries...)
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetLoading(db string, loading bool) {
 	m.loading[db] = loading
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetActive(db, coll string) { m.activeDB, m.activeColl = db, coll }
 func (m *Model) SetFocused(focused bool)   { m.focused = focused }
-func (m *Model) Expand(db string)          { m.expanded[db] = true; m.rebuild() }
-func (m *Model) Collapse(db string)        { m.expanded[db] = false; m.rebuild() }
+func (m *Model) Expand(db string)          { m.expanded[db], m.stale = true, true }
+func (m *Model) Collapse(db string)        { m.expanded[db], m.stale = false, true }
 func (m *Model) Filtering() bool           { return m.filtering }
 func (m *Model) FilterText() string        { return m.filter }
 
 func (m *Model) Selected() (db, coll string) {
+	m.refresh()
 	if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].Loading {
 		r := m.rows[m.cursor]
 		return r.DB, r.Coll
 	}
 	return "", ""
-}
-
-// Rows returns a snapshot, so tests and callers cannot mutate component state.
-func (m *Model) Rows() []Row {
-	rows := append([]Row(nil), m.rows...)
-	for i := range rows {
-		rows[i].MatchedIndexes = append([]int(nil), rows[i].MatchedIndexes...)
-	}
-	return rows
 }
 
 // SelectPath expands the parent when selecting a collection. A path hidden by
@@ -127,6 +129,7 @@ func (m *Model) SelectPath(db, coll string) {
 	if coll != "" {
 		m.Expand(db)
 	}
+	m.refresh()
 	for i, row := range m.rows {
 		if row.DB == db && row.Coll == coll && !row.Loading {
 			m.cursor = i
@@ -151,6 +154,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	if !ok {
 		return nil
 	}
+	m.refresh()
 	keys := m.Keys
 	switch {
 	case key.Matches(k, keys.Back):
@@ -346,6 +350,7 @@ func (m *Model) View() string {
 	if m.height <= 0 {
 		return ""
 	}
+	m.refresh()
 	t := theme.Current()
 	lines := make([]string, m.height)
 	body := m.bodyHeight()
@@ -363,7 +368,7 @@ func (m *Model) View() string {
 			}
 		} else {
 			// Keep the insertion cursor visible even after a long filter.
-			text := cleanLine(m.filter)
+			text := theme.PlainLine(m.filter)
 			if w := max(0, m.width-3); ansi.StringWidth(text) > w {
 				text = ansi.TruncateLeft(text, ansi.StringWidth(text)-w, "")
 				text = ansi.Truncate(text, w, "")
@@ -373,23 +378,23 @@ func (m *Model) View() string {
 				line += t.Accent.Render("▏")
 			}
 		}
-		lines[y] = fitWidth(line, m.width)
+		lines[y] = theme.FitWidth(line, m.width)
 	}
 	return strings.Join(lines, "\n")
 }
 
 func (m *Model) renderRow(row Row, selected bool) string {
 	t := theme.Current()
-	text := rowStyle(t.Text, selected)
-	muted := rowStyle(t.Muted, selected)
-	faint := rowStyle(t.Faint, selected)
-	accent := rowStyle(t.Accent, selected)
+	text := t.Row(t.Text, selected)
+	muted := t.Row(t.Muted, selected)
+	faint := t.Row(t.Faint, selected)
+	accent := t.Row(t.Accent, selected)
 	nameStyle := text
 	if row.Dim {
 		nameStyle = faint
 	}
 	if row.DB == m.activeDB && (row.Coll == "" || row.Coll == m.activeColl) {
-		nameStyle = rowStyle(t.AccentBold, selected)
+		nameStyle = t.Row(t.AccentBold, selected)
 	}
 	prefix := "    "
 	if row.Coll == "" && !row.Loading {
@@ -398,7 +403,7 @@ func (m *Model) renderRow(row Row, selected bool) string {
 			prefix = "▾ "
 		}
 	}
-	name := cleanLine(row.Name)
+	name := theme.PlainLine(row.Name)
 	if row.Loading {
 		nameStyle = faint
 	}
@@ -425,21 +430,21 @@ func (m *Model) renderRow(row Row, selected bool) string {
 		i += runes
 		name = name[len(cluster):]
 	}
-	info := cleanLine(row.Info)
+	info := theme.PlainLine(row.Info)
 	infoWidth := min(ansi.StringWidth(info), m.width)
 	leftWidth := m.width
 	if infoWidth > 0 {
 		leftWidth = max(0, m.width-infoWidth-1)
 	}
 	left := text.Render(prefix) + label.String()
-	left = fitWidth(left, leftWidth)
+	left = theme.FitWidth(left, leftWidth)
 	line := left
 	if infoWidth > 0 {
 		gap := m.width - leftWidth - infoWidth
 		line += text.Render(strings.Repeat(" ", max(0, gap))) +
 			muted.Render(ansi.Truncate(info, infoWidth, "…"))
 	}
-	line = fitWidth(line, m.width)
+	line = theme.FitWidth(line, m.width)
 	if selected {
 		line = theme.CursorLine(line, m.width)
 	}
@@ -448,13 +453,6 @@ func (m *Model) renderRow(row Row, selected bool) string {
 
 func systemDB(name string) bool {
 	return name == "admin" || name == "config" || name == "local"
-}
-
-func rowStyle(style lipgloss.Style, selected bool) lipgloss.Style {
-	if selected {
-		return style.Inherit(theme.Current().CursorRow)
-	}
-	return style
 }
 
 func printable(msg tea.KeyPressMsg) string {
@@ -474,19 +472,3 @@ func printable(msg tea.KeyPressMsg) string {
 }
 
 func nonSpace(s string) bool { return strings.TrimSpace(s) != "" }
-
-func cleanLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-
-		return r
-	}, ansi.Strip(s))
-}
-
-func fitWidth(s string, w int) string {
-	s = theme.FitWidth(s, w)
-	// Truncation at a double-width rune can leave one unused cell.
-	return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
-}

@@ -14,7 +14,7 @@ func TestExplainCommand(t *testing.T) {
 		{`db.o.find({}, {x: 1}).hint("a_1").explain("queryPlanner")`, "queryPlanner",
 			`{"find":"o","filter":{},"hint":"a_1","projection":{"x":1}}`},
 		{`db.o.explain(true).findOne({a: 1})`, "allPlansExecution",
-			`{"find":"o","filter":{"a":1},"singleBatch":true,"limit":1}`},
+			`{"find":"o","filter":{"a":1},"limit":1}`},
 		{`db.o.explain("EXECUTIONSTATS").countDocuments({a: 1})`, "executionStats",
 			`{"aggregate":"o","pipeline":[{"$match":{"a":1}},{"$group":{"_id":1,"n":{"$sum":1}}}],"cursor":{}}`},
 		{`db.o.count().explain()`, "executionStats",

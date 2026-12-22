@@ -27,6 +27,9 @@ func ParseDoc(s string) (bson.D, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkOneValue(j); err != nil {
+		return nil, fmt.Errorf("invalid document: %w", err)
+	}
 	var d bson.D
 	if err := bson.UnmarshalExtJSON([]byte(j), false, &d); err != nil {
 		return nil, fmt.Errorf("invalid document: %w", err)
@@ -44,11 +47,45 @@ func ParseArgs(s string) (bson.A, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkOneValue(j); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
 	var a bson.A
 	if err := bson.UnmarshalExtJSON([]byte(j), false, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
 	return a, nil
+}
+
+// checkOneValue rejects text after the bracket that closes the first value.
+// UnmarshalExtJSON ignores it, so a stray } would silently drop every field
+// that follows.
+func checkOneValue(j string) error {
+	depth, quoted := 0, false
+	for i := 0; i < len(j); i++ {
+		switch ch := j[i]; {
+		case quoted && ch == '\\':
+			i++
+		case ch == '"':
+			quoted = !quoted
+		case quoted:
+		case ch == '{' || ch == '[':
+			depth++
+		case ch == '}' || ch == ']':
+			if depth--; depth > 0 {
+				continue
+			}
+			rest := strings.TrimSpace(j[i+1:])
+			if rest == "" {
+				return nil
+			}
+			if r := []rune(rest); len(r) > 40 {
+				rest = string(r[:40]) + "…"
+			}
+			return fmt.Errorf("unexpected text after the closing %c: %s", ch, rest)
+		}
+	}
+	return nil
 }
 
 // ToExtJSON converts mongo-shell syntax to relaxed Extended JSON text.

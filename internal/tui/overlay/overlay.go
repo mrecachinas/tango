@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Binding struct{ Keys, Desc string }
@@ -54,12 +54,9 @@ func (m *Help) SetSize(w, h int) {
 	m.clamp()
 }
 
-func (m *Help) Dimensions() (int, int)         { return m.width, m.height }
-func (m *Help) Focus() tea.Cmd                 { return m.input.Focus() }
-func (m *Help) Filter() string                 { return m.input.Value() }
-func (m *Help) Filtering() bool                { return m.filtering }
-func (m *Help) Offset() int                    { return m.offset }
-func (m *Help) Handles(_ tea.KeyPressMsg) bool { return true }
+func (m *Help) Focus() tea.Cmd  { return m.input.Focus() }
+func (m *Help) Filter() string  { return m.input.Value() }
+func (m *Help) Filtering() bool { return m.filtering }
 
 func (m *Help) SetSections(sections []Section) {
 	m.sections = make([]Section, len(sections))
@@ -104,7 +101,7 @@ func sectionRows(sections []Section, w int) []string {
 	keyWidth := 0
 	for _, section := range sections {
 		for _, binding := range section.Bindings {
-			keyWidth = max(keyWidth, ansi.StringWidth(safe(binding.Keys)))
+			keyWidth = max(keyWidth, ansi.StringWidth(theme.PlainLine(binding.Keys)))
 		}
 	}
 	keyWidth = min(keyWidth, 24, max(1, w-16))
@@ -113,23 +110,23 @@ func sectionRows(sections []Section, w int) []string {
 		if s > 0 {
 			rows = append(rows, theme.FitWidth("", w))
 		}
-		rows = append(rows, fitWidth(t.AccentBold.Render(safe(section.Title)), w))
+		rows = append(rows, theme.FitWidth(t.AccentBold.Render(theme.PlainLine(section.Title)), w))
 		for _, binding := range section.Bindings {
-			key := safe(binding.Keys)
+			key := theme.PlainLine(binding.Keys)
 			if ansi.StringWidth(key) > keyWidth {
 				// Long command syntax gets its own line, never an ellipsis.
 				for _, part := range strings.Split(ansi.Wrap(key, max(1, w), ""), "\n") {
-					rows = append(rows, fitWidth(t.Key.Render(part), w))
+					rows = append(rows, theme.FitWidth(t.Key.Render(part), w))
 				}
 				key = ""
 			}
-			desc := strings.Split(ansi.Wrap(safe(binding.Desc), descWidth, ""), "\n")
+			desc := strings.Split(ansi.Wrap(theme.PlainLine(binding.Desc), descWidth, ""), "\n")
 			for i, text := range desc {
 				label := ""
 				if i == 0 {
 					label = key
 				}
-				rows = append(rows, fitWidth(t.Key.Render(fitWidth(label, keyWidth))+
+				rows = append(rows, theme.FitWidth(t.Key.Render(theme.FitWidth(label, keyWidth))+
 					"  "+t.KeyDesc.Render(text), w))
 			}
 		}
@@ -254,24 +251,24 @@ func (m *Help) View() string {
 		return ""
 	}
 	if m.width < 4 || m.height < 4 {
-		return fit("", m.width, m.height)
+		return theme.FitBox("", m.width, m.height)
 	}
 	t := theme.Current()
 	if m.cachedTheme != t {
 		m.rebuild()
 	}
-	styleInput(&m.input)
+	m.input.SetStyles(theme.Current().Input())
 	inner := m.width - 4
 	rows := make([]string, m.height-2)
-	rows[0] = fitWidth(inputView(&m.input), inner)
+	rows[0] = theme.FitWidth(inputView(&m.input), inner)
 	for i := 0; i < m.rows(); i++ {
 		text := ""
 		if index := m.offset + i; index < len(m.lines) {
 			text = m.lines[index]
 		}
-		rows[i+1] = fitWidth(text, inner)
+		rows[i+1] = theme.FitWidth(text, inner)
 	}
-	rows[len(rows)-1] = fitWidth(t.Key.Render("↑↓")+" "+t.KeyDesc.Render("scroll")+"  "+
+	rows[len(rows)-1] = theme.FitWidth(t.Key.Render("↑↓")+" "+t.KeyDesc.Render("scroll")+"  "+
 		t.Key.Render("/")+" "+t.KeyDesc.Render("filter")+"  "+t.Key.Render("esc")+" "+t.KeyDesc.Render("close"), inner)
 	return t.Overlay.Render(strings.Join(rows, "\n"))
 }
@@ -290,8 +287,6 @@ func NewConfirm(id, question string) *Confirm {
 func (m *Confirm) SetSize(w, h int) {
 	m.width, m.height = min(64, max(0, w-8)), max(0, h-4)
 }
-func (m *Confirm) Dimensions() (int, int)         { return dialogSize(m.View()) }
-func (m *Confirm) Handles(_ tea.KeyPressMsg) bool { return !m.done }
 
 // Only a lowercase y confirms. Any other key cancels; non-key messages do nothing.
 func (m *Confirm) Update(msg tea.Msg) tea.Cmd {
@@ -309,7 +304,7 @@ func (m *Confirm) Update(msg tea.Msg) tea.Cmd {
 
 func (m *Confirm) View() string {
 	t := theme.Current()
-	title, action := confirmationTitle(m.id, m.question)
+	title, action := confirmationTitle(m.id)
 	rows := []string{t.Err.Bold(true).Render(title), ""}
 	rows = append(rows, strings.Split(ansi.Wrap(emphasize(m.question, ""), max(1, m.width-4), ""), "\n")...)
 	rows = append(rows, "", t.Key.Render("y")+" "+t.KeyDesc.Render(action)+" · "+
@@ -325,7 +320,7 @@ type TypeConfirm struct {
 }
 
 // NewTypeConfirm receives the full question and an exact, case-sensitive target.
-// For example: ("drop", "Type orders to drop sample_app.orders", "orders").
+// For example: ("drop-collection", "Type orders to drop sample_app.orders", "orders").
 func NewTypeConfirm(id, question, expected string) *TypeConfirm {
 	m := &TypeConfirm{id: id, question: question, expected: expected, input: newInput("", expected)}
 	m.input.Focus()
@@ -333,19 +328,12 @@ func NewTypeConfirm(id, question, expected string) *TypeConfirm {
 	return m
 }
 
-func (m *TypeConfirm) Focus() tea.Cmd                 { return m.input.Focus() }
-func (m *TypeConfirm) Text() string                   { return m.input.Value() }
-func (m *TypeConfirm) Handles(_ tea.KeyPressMsg) bool { return !m.done }
-func (m *TypeConfirm) SetText(text string) {
-	m.input.SetValue(text)
-	m.input.CursorEnd()
-	m.invalid = false
-}
+func (m *TypeConfirm) Focus() tea.Cmd { return m.input.Focus() }
+func (m *TypeConfirm) Text() string   { return m.input.Value() }
 func (m *TypeConfirm) SetSize(w, h int) {
 	m.width, m.height = min(64, max(0, w-8)), max(0, h-4)
 	m.input.SetWidth(max(1, m.width-8))
 }
-func (m *TypeConfirm) Dimensions() (int, int) { return dialogSize(m.View()) }
 
 func (m *TypeConfirm) Update(msg tea.Msg) tea.Cmd {
 	if m.done {
@@ -378,11 +366,11 @@ func (m *TypeConfirm) Update(msg tea.Msg) tea.Cmd {
 
 func (m *TypeConfirm) View() string {
 	t := theme.Current()
-	styleInput(&m.input)
-	title, action := confirmationTitle(m.id, m.question)
+	m.input.SetStyles(theme.Current().Input())
+	title, action := confirmationTitle(m.id)
 	rows := []string{t.Err.Bold(true).Render(title), ""}
 	rows = append(rows, strings.Split(ansi.Wrap(emphasize(m.question, m.expected), max(1, m.width-4), ""), "\n")...)
-	label := t.Muted.Render("Type ") + t.Text.Bold(true).Render(safe(m.expected)) + t.Muted.Render(" to confirm")
+	label := t.Muted.Render("Type ") + t.Text.Bold(true).Render(theme.PlainLine(m.expected)) + t.Muted.Render(" to confirm")
 	if m.Text() == m.expected {
 		label += " " + t.OK.Render("✓")
 	}
@@ -391,7 +379,7 @@ func (m *TypeConfirm) View() string {
 	if m.invalid {
 		inputBorder = inputBorder.BorderForeground(t.P.Err)
 	}
-	box := inputBorder.Render(fitWidth(inputView(&m.input), max(0, m.width-6)))
+	box := inputBorder.Render(theme.FitWidth(inputView(&m.input), max(0, m.width-6)))
 	rows = append(rows, strings.Split(box, "\n")...)
 	if m.invalid {
 		rows = append(rows, t.Err.Render("Must match exactly"))
@@ -403,36 +391,38 @@ func (m *TypeConfirm) View() string {
 	return dialogBox(rows, m.width, m.height)
 }
 
-func confirmationTitle(id, question string) (title, action string) {
-	text := strings.ToLower(id + " " + question)
-	switch {
-	case strings.Contains(text, "drop"):
-		switch {
-		case strings.Contains(text, "database"):
-			return "Drop database", "drop"
-		case strings.Contains(text, "index"):
-			return "Drop index", "drop"
-		default:
-			return "Drop collection", "drop"
-		}
-	case strings.Contains(text, "delete"):
-		if strings.Contains(text, "documents") {
-			return "Delete documents", "delete"
-		}
+// confirmationTitle names the action by its id. The question can't be used: it
+// contains collection and index names, which may say "drop" or "index".
+func confirmationTitle(id string) (title, action string) {
+	switch id {
+	case "drop-database":
+		return "Drop database", "drop"
+	case "drop-collection":
+		return "Drop collection", "drop"
+	case "drop-index":
+		return "Drop index", "drop"
+	case "delete":
 		return "Delete document", "delete"
-	default:
-		return "Confirm action", "confirm"
+	case "delete-many":
+		return "Delete documents", "delete"
+	case "killop":
+		return "Kill operation", "kill"
+	case "overwrite":
+		return "Overwrite document", "overwrite"
+	case "re-edit":
+		return "Invalid document", "re-edit"
 	}
+	return "Confirm action", "confirm"
 }
 
 func emphasize(question, expected string) string {
 	t := theme.Current()
-	words := strings.Fields(safe(question))
+	words := strings.Fields(theme.PlainLine(question))
 	id := false
 	for i, word := range words {
 		id = id || strings.HasPrefix(word, "_id:")
 		if id || strings.Contains(word, ".") || strings.ContainsAny(word, "'\"") ||
-			(expected != "" && strings.Contains(word, safe(expected))) {
+			(expected != "" && strings.Contains(word, theme.PlainLine(expected))) {
 			words[i] = t.Text.Bold(true).Render(word)
 		} else {
 			words[i] = t.Text.Render(word)
@@ -446,7 +436,7 @@ func dialogBox(rows []string, width, height int) string {
 		return ""
 	}
 	if width < 4 || height < 4 {
-		return fit(theme.Current().Err.Render("Confirm"), width, min(1, height))
+		return theme.FitBox(theme.Current().Err.Render("Confirm"), width, min(1, height))
 	}
 	limit := height - 2
 	if len(rows) > limit {
@@ -454,17 +444,10 @@ func dialogBox(rows []string, width, height int) string {
 		rows = append(rows[:limit-1:limit-1], footer)
 	}
 	for i := range rows {
-		rows[i] = fitWidth(rows[i], width-4)
+		rows[i] = theme.FitWidth(rows[i], width-4)
 	}
 	return theme.Current().Overlay.BorderForeground(theme.Current().P.Err).
 		Render(strings.Join(rows, "\n"))
-}
-
-func dialogSize(view string) (int, int) {
-	if view == "" {
-		return 0, 0
-	}
-	return lipgloss.Size(view)
 }
 
 func inputView(input *textinput.Model) string {
@@ -473,49 +456,14 @@ func inputView(input *textinput.Model) string {
 	}
 	t := theme.Current()
 	return t.PromptPrefix.Render(input.Prompt) + t.Accent.Render("▏") +
-		t.Faint.Render(safe(input.Placeholder))
+		t.Faint.Render(theme.PlainLine(input.Placeholder))
 }
 
 func newInput(prefix, placeholder string) textinput.Model {
 	input := textinput.New()
 	input.Prompt, input.Placeholder = prefix, placeholder
-	styleInput(&input)
+	input.SetStyles(theme.Current().Input())
 	return input
-}
-
-func styleInput(input *textinput.Model) {
-	t := theme.Current()
-	state := textinput.StyleState{
-		Text: t.Text, Prompt: t.PromptPrefix, Placeholder: t.Faint, Suggestion: t.Suggestion,
-	}
-	input.SetStyles(textinput.Styles{
-		Focused: state, Blurred: state,
-		Cursor: textinput.CursorStyle{Color: t.P.Accent, Shape: tea.CursorBar, Blink: true},
-	})
-}
-
-func safe(text string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(ansi.Strip(text))
-}
-
-func fitWidth(text string, w int) string {
-	return theme.FitWidth(theme.FitWidth(text, w), w)
-}
-
-func fit(text string, w, h int) string {
-	if h <= 0 {
-		return ""
-	}
-	lines := strings.Split(text, "\n")
-	rows := make([]string, h)
-	for i := range rows {
-		if i < len(lines) {
-			rows[i] = fitWidth(lines[i], w)
-		} else {
-			rows[i] = theme.FitWidth("", w)
-		}
-	}
-	return strings.Join(rows, "\n")
 }
 
 // Place centers a rectangular box over the base without dimming other cells.
@@ -523,10 +471,10 @@ func fit(text string, w, h int) string {
 func Place(base, box string, w, h int) string {
 	w, h = max(0, w), max(0, h)
 	if w == 0 || h == 0 {
-		return fit("", w, h)
+		return theme.FitBox("", w, h)
 	}
 	canvas := lipgloss.NewCanvas(w, h)
-	layers := []*lipgloss.Layer{lipgloss.NewLayer(fit(base, w, h))}
+	layers := []*lipgloss.Layer{lipgloss.NewLayer(theme.FitBox(base, w, h))}
 	if box != "" {
 		boxLines := strings.Split(box, "\n")
 		boxW := 0
@@ -541,9 +489,9 @@ func Place(base, box string, w, h int) string {
 			availableH -= 4
 		}
 		boxW, boxH := min(availableW, boxW), min(availableH, len(boxLines))
-		layers = append(layers, lipgloss.NewLayer(fit(box, boxW, boxH)).X((w-boxW)/2).Y((h-boxH)/2))
+		layers = append(layers, lipgloss.NewLayer(theme.FitBox(box, boxW, boxH)).X((w-boxW)/2).Y((h-boxH)/2))
 	}
 	// Layer.Draw itself ignores X/Y; the compositor applies layer bounds.
 	canvas.Compose(lipgloss.NewCompositor(layers...))
-	return fit(canvas.Render(), w, h)
+	return theme.FitBox(canvas.Render(), w, h)
 }

@@ -2,16 +2,23 @@ package doctable
 
 import (
 	"reflect"
-	"sort"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
-const maxFlattenKeys = 6
+const (
+	maxFlattenKeys = 6
+	// maxColumns bounds the table for documents that use ids as field names,
+	// where every document would add its own columns. JSON rows show them all.
+	maxColumns = 200
+)
 
 type page struct {
 	columns []string
+	more    bool // fields beyond maxColumns were left out
 	rows    []map[string]any
 }
 
@@ -23,12 +30,16 @@ func derivePage(docs []bson.D) page {
 	for i, doc := range docs {
 		row := make(map[string]any, len(doc))
 		add := func(key string, value any) {
-			if _, exists := row[key]; !exists {
-				row[key] = value
-			}
 			if !seen[key] {
+				if len(p.columns) >= maxColumns && key != "_id" {
+					p.more = true
+					return
+				}
 				seen[key] = true
 				p.columns = append(p.columns, key)
+			}
+			if _, exists := row[key]; !exists {
+				row[key] = value
 			}
 		}
 		for _, e := range doc {
@@ -58,9 +69,9 @@ func asDocument(value any) (bson.D, bool) {
 	case bson.D:
 		return v, true
 	case bson.M:
-		return mapDocument(v), true
+		return mjson.MapToD(v), true
 	case map[string]any:
-		return mapDocument(v), true
+		return mjson.MapToD(v), true
 	case bson.Raw:
 		var d bson.D
 		if bson.Unmarshal(v, &d) == nil {
@@ -68,19 +79,6 @@ func asDocument(value any) (bson.D, bool) {
 		}
 	}
 	return nil, false
-}
-
-func mapDocument(m map[string]any) bson.D {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	d := make(bson.D, 0, len(keys))
-	for _, key := range keys {
-		d = append(d, bson.E{Key: key, Value: m[key]})
-	}
-	return d
 }
 
 func arrayLength(value any) (int, bool) {

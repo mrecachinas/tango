@@ -12,7 +12,7 @@ import (
 	"github.com/rivo/uniseg"
 	"github.com/sahilm/fuzzy"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Kind string
@@ -27,11 +27,8 @@ const (
 type Item struct {
 	Kind  Kind
 	Title string
-	Hint  string
+	Hint  string // a key binding, argument syntax or both: "s · field -1"
 	Value string
-	// Shortcut and Usage separate bindings from argument syntax. Legacy Hint
-	// values such as "s · field -1" are split when these fields are empty.
-	Shortcut, Usage string
 }
 
 type ChooseMsg struct {
@@ -60,7 +57,7 @@ func New(items []Item) *Model {
 	m := &Model{input: textinput.New(), recent: make(map[string]int)}
 	m.input.Prompt = ": "
 	m.input.Placeholder = "Command, database, collection…"
-	m.style()
+	m.input.SetStyles(theme.Current().Input())
 	m.input.Focus()
 	m.SetSize(80, 24)
 	m.SetItems(items)
@@ -75,11 +72,9 @@ func (m *Model) SetSize(w, h int) {
 	m.reveal()
 }
 
-func (m *Model) Dimensions() (int, int)         { return m.width, m.height }
-func (m *Model) Focus() tea.Cmd                 { return m.input.Focus() }
-func (m *Model) Blur()                          { m.input.Blur() }
-func (m *Model) Text() string                   { return m.input.Value() }
-func (m *Model) Handles(_ tea.KeyPressMsg) bool { return true }
+func (m *Model) Focus() tea.Cmd { return m.input.Focus() }
+func (m *Model) Blur()          { m.input.Blur() }
+func (m *Model) Text() string   { return m.input.Value() }
 
 func (m *Model) SetItems(items []Item) {
 	m.items = append([]Item(nil), items...)
@@ -101,14 +96,6 @@ func (m *Model) Remember(item Item) {
 	if strings.TrimSpace(m.Text()) == "" {
 		m.filter()
 	}
-}
-
-func (m *Model) FilteredItems() []Item {
-	items := make([]Item, len(m.results))
-	for i, res := range m.results {
-		items[i] = m.items[res.index]
-	}
-	return items
 }
 
 func (m *Model) SelectedItem() *Item {
@@ -137,7 +124,7 @@ func (m *Model) filter() {
 	}
 	titles := make([]string, len(m.items))
 	for i, item := range m.items {
-		titles[i] = safe(item.Title)
+		titles[i] = theme.PlainLine(item.Title)
 	}
 	for _, match := range fuzzy.Find(text, titles) {
 		m.results = append(m.results, result{index: match.Index, matched: match.MatchedIndexes})
@@ -236,30 +223,11 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (m *Model) style() {
-	t := theme.Current()
-	state := textinput.StyleState{
-		Text: t.Text, Prompt: t.PromptPrefix,
-		Placeholder: t.Faint, Suggestion: t.Suggestion,
-	}
-	m.input.SetStyles(textinput.Styles{
-		Focused: state, Blurred: state,
-		Cursor: textinput.CursorStyle{Color: t.P.Accent, Shape: tea.CursorBar, Blink: true},
-	})
-}
-
-func safe(text string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(ansi.Strip(text))
-}
-
 func (m *Model) row(res result, selected bool, w int) string {
 	item := m.items[res.index]
 	t := theme.Current()
 	decorate := func(style lipgloss.Style, text string) string {
-		if selected {
-			style = style.Inherit(t.CursorRow)
-		}
-		return style.Render(text)
+		return t.Row(style, selected).Render(text)
 	}
 	label := map[Kind]string{Command: "cmd", Database: "db", Collection: "col", Action: "act"}[item.Kind]
 	prefix := decorate(t.Faint, theme.FitWidth(label, min(3, w))+" ")
@@ -273,7 +241,7 @@ func (m *Model) row(res result, selected bool, w int) string {
 	if hintW > 0 {
 		titleW -= hintW + 1
 	}
-	title := safe(item.Title)
+	title := theme.PlainLine(item.Title)
 	title = ansi.Truncate(title, max(0, titleW), "…")
 	matched := make(map[int]bool, len(res.matched))
 	for _, i := range res.matched {
@@ -303,19 +271,16 @@ func (m *Model) row(res result, selected bool, w int) string {
 		b.WriteString(strings.Repeat(" ", max(1, w-ansi.StringWidth(b.String())-hintW)))
 		b.WriteString(decorate(t.Muted, theme.FitWidth(hint, hintW)))
 	}
-	row := fitWidth(b.String(), w)
+	row := theme.FitWidth(b.String(), w)
 	if selected {
 		return theme.CursorLine(row, w)
 	}
 	return row
 }
 
+// itemHints splits an item's hint into its key binding and the rest.
 func itemHints(item Item) (shortcut, usage string) {
-	shortcut, usage = safe(item.Shortcut), safe(item.Usage)
-	if shortcut != "" || usage != "" {
-		return shortcut, usage
-	}
-	hint := safe(item.Hint)
+	hint := theme.PlainLine(item.Hint)
 	first, rest, split := strings.Cut(hint, " · ")
 	if split {
 		return first, rest
@@ -342,13 +307,13 @@ func (m *Model) View() string {
 		}
 		return strings.Join(rows, "\n")
 	}
-	m.style()
+	m.input.SetStyles(theme.Current().Input())
 	t := theme.Current()
 	inner := m.width - 4
 	rows := make([]string, m.height-2)
-	rows[0] = fitWidth(m.input.View(), inner)
+	rows[0] = theme.FitWidth(m.input.View(), inner)
 	if len(rows) > 2 {
-		rows[1] = fitWidth("", inner)
+		rows[1] = theme.FitWidth("", inner)
 	}
 	for i := 0; i < m.visibleRows(); i++ {
 		index := m.top + i
@@ -358,13 +323,9 @@ func (m *Model) View() string {
 		} else if i == 0 && len(m.results) == 0 {
 			text = t.Muted.Render("No matches · enter runs typed command")
 		}
-		rows[i+2] = fitWidth(text, inner)
+		rows[i+2] = theme.FitWidth(text, inner)
 	}
-	rows[len(rows)-1] = fitWidth(t.Key.Render("↑↓")+" "+t.KeyDesc.Render("choose")+" · "+
+	rows[len(rows)-1] = theme.FitWidth(t.Key.Render("↑↓")+" "+t.KeyDesc.Render("choose")+" · "+
 		t.Key.Render("enter")+" "+t.KeyDesc.Render("run")+" · "+t.Key.Render("esc")+" "+t.KeyDesc.Render("close"), inner)
 	return t.Overlay.Render(strings.Join(rows, "\n"))
-}
-
-func fitWidth(text string, w int) string {
-	return theme.FitWidth(theme.FitWidth(text, w), w)
 }

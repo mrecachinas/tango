@@ -8,17 +8,21 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 const (
 	listConcurrency = 8
 	perItemTimeout  = 5 * time.Second
-	maxListItemLen  = 1000
+
+	// liveCountInterval spaces out recounts of a filtered query in live mode;
+	// each one can scan the whole collection.
+	liveCountInterval = 30 * time.Second
 )
 
 // LoadDatabases (re)loads the database list. then, if non-nil, runs on the
@@ -201,17 +205,47 @@ func loadCollectionCounts(dbName string, names []string, epoch uint64) {
 	}()
 }
 
-// RestoreSession selects db and then coll, if they still exist.
-func RestoreSession(db, coll string) {
+// RestoreSession selects db and then coll, if they still exist. It reports
+// whether db was found.
+func RestoreSession(db, coll string) bool {
 	s := state.S
 	if db == "" || !hasEntry(s.AllDBItems, db) {
-		return
+		return false
 	}
 	SelectDatabase(db, func() {
 		if coll != "" && hasEntry(s.AllCollItems, coll) {
 			SelectCollection(coll)
 		}
 	})
+	return true
+}
+
+// CloseCollection leaves the open collection and makes db the current
+// database, loading its collections if another database was current.
+func CloseCollection(db string) {
+	s := state.S
+	if db != s.CurrentDB {
+		SelectDatabase(db, nil)
+		return
+	}
+	stopLive(false)
+	s.CurrentColl = ""
+	state.ClearDocPanel()
+}
+
+// CloseDatabase leaves the current database, so completions and the palette
+// stop offering its collections.
+func CloseDatabase() {
+	s := state.S
+	stopLive(false)
+	s.CollEpoch++
+	if s.CollectionsLoading[s.CurrentDB] {
+		s.CollectionsLoading[s.CurrentDB] = false
+		s.SidebarRevision++
+	}
+	s.CurrentDB, s.CurrentColl = "", ""
+	s.AllCollItems = nil
+	state.ClearDocPanel()
 }
 
 func SelectCollection(collName string) {
@@ -254,7 +288,6 @@ type pageResult struct {
 	snapshot   interface{}
 	keysetUsed bool
 	noKeyset   bool
-	effFilter  bson.D
 	total      int64
 	totalKnown bool
 	err        error
@@ -267,6 +300,7 @@ func loadDocuments(navigate bool) {
 	}
 	if navigate {
 		s.View, s.Focus = "list", "content"
+		s.OpenEpoch++
 	}
 	if s.NoKeyset == nil {
 		s.NoKeyset = map[state.Namespace]bool{}
@@ -296,7 +330,17 @@ func loadDocuments(navigate bool) {
 			}
 			s.DocsLoading = false
 			if res.err != nil {
-				state.ShowError(fmt.Sprintf("Error loading %s: %s", req.ns, res.err))
+				msg := fmt.Sprintf("Error loading %s: %s", req.ns, res.err)
+				if !navigate {
+					// A background reload must not take over the view; in live
+					// mode it would do so again on every tick.
+					state.FlashError(msg)
+					return
+				}
+				if s.DocsNS == req.ns && s.ResultLabel == "" {
+					s.CurrentPage = s.DocsPage // still showing the previous page
+				}
+				state.ShowError(msg)
 				return
 			}
 			applyPage(req, res, navigate, countDirty)
@@ -381,9 +425,9 @@ func (f FindSpec) Command(coll string) bson.D {
 }
 
 // pageFind is the find that loads req's page. Keyset pages hint the _id
-// index and start after the previous page's last _id; other pages cap the
-// filter at the snapshot _id (outside live mode) and page with skip. ok is
-// false when the page lies past the query's limit, so nothing is fetched.
+// index and start after the previous page's last _id; other pages use skip,
+// and cap _id at the snapshot if there is one (see usesSnapshot). ok is false
+// when the page lies past the query's limit, so nothing is fetched.
 func pageFind(req pageRequest, snapshot interface{}) (spec FindSpec, ok bool) {
 	if req.keyset {
 		spec = FindSpec{Filter: bson.D{}, Projection: req.projection,
@@ -400,7 +444,7 @@ func pageFind(req pageRequest, snapshot interface{}) (spec FindSpec, ok bool) {
 	if filter == nil {
 		filter = bson.D{}
 	}
-	if snapshot != nil && !req.live {
+	if snapshot != nil && usesSnapshot(req) {
 		cond := bson.D{{Key: "_id", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$gt", Value: snapshot}}}}}}
 		if len(filter) == 0 {
 			filter = cond
@@ -430,17 +474,12 @@ func CurrentPageFind() (FindSpec, bool) {
 
 func fetchPage(ctx context.Context, coll *mongo.Collection, req pageRequest) pageResult {
 	var res pageResult
-	filter := req.filter
-	if filter == nil {
-		filter = bson.D{}
-	}
 	if req.keyset {
 		spec, _ := pageFind(req, nil)
 		docs, err := findAll(ctx, coll, spec.Filter, spec.options())
 		if err == nil {
 			res.docs = docs
 			res.keysetUsed = true
-			res.effFilter = filter
 		} else {
 			// No usable _id index (views, time series, …): fall back to skip.
 			res.noKeyset = true
@@ -449,18 +488,11 @@ func fetchPage(ctx context.Context, coll *mongo.Collection, req pageRequest) pag
 	}
 	if !req.keyset {
 		snapshot := req.snapshot
-		if !req.live && snapshot == nil {
-			var top bson.D
-			err := coll.FindOne(ctx, bson.D{}, options.FindOne().
-				SetSort(bson.D{{Key: "_id", Value: -1}}).
-				SetProjection(bson.D{{Key: "_id", Value: 1}})).Decode(&top)
-			if err == nil {
-				snapshot, _ = mjson.Get(top, "_id")
-				res.snapshot = snapshot
-			}
+		if snapshot == nil && usesSnapshot(req) {
+			snapshot = latestID(ctx, coll)
+			res.snapshot = snapshot
 		}
 		spec, ok := pageFind(req, snapshot)
-		res.effFilter = spec.Filter
 		if ok {
 			docs, err := findAll(ctx, coll, spec.Filter, spec.options())
 			if err != nil {
@@ -480,6 +512,32 @@ func fetchPage(ctx context.Context, coll *mongo.Collection, req pageRequest) pag
 	return res
 }
 
+// usesSnapshot reports whether req's pages are held to the documents that
+// existed when the query first ran, so that inserts don't shift the sort order
+// between pages. Without a sort, inserts land at the end and need no cap, and
+// the cap is costly: it makes the planner walk the _id index rather than scan
+// the collection. It has to be all pages or none, because a different plan can
+// return equally sorted documents in a different order.
+func usesSnapshot(req pageRequest) bool { return !req.live && len(req.sort) > 0 }
+
+// latestID returns the highest _id, or nil if _ids don't grow over time (such
+// as UUIDs and strings) and so can't tell old documents from new ones.
+func latestID(ctx context.Context, coll *mongo.Collection) interface{} {
+	var top bson.D
+	err := coll.FindOne(ctx, bson.D{}, options.FindOne().
+		SetSort(bson.D{{Key: "_id", Value: -1}}).
+		SetProjection(bson.D{{Key: "_id", Value: 1}})).Decode(&top)
+	if err != nil {
+		return nil
+	}
+	id, _ := mjson.Get(top, "_id")
+	switch id.(type) {
+	case primitive.ObjectID, primitive.DateTime, primitive.Timestamp, int32, int64, float64:
+		return id
+	}
+	return nil
+}
+
 func findAll(ctx context.Context, coll *mongo.Collection, filter bson.D, opts *options.FindOptions) ([]bson.D, error) {
 	cur, err := coll.Find(ctx, filter, opts)
 	if err != nil {
@@ -490,15 +548,6 @@ func findAll(ctx context.Context, coll *mongo.Collection, filter bson.D, opts *o
 		return nil, err
 	}
 	return docs, nil
-}
-
-// docListItem renders a document as a single truncated plain-text row.
-func docListItem(d bson.D) string {
-	text := mjson.Compact(d)
-	if r := []rune(text); len(r) > maxListItemLen {
-		text = string(r[:maxListItemLen]) + "…"
-	}
-	return text
 }
 
 func idKey(d bson.D) (string, bool) {
@@ -523,6 +572,7 @@ func applyPage(req pageRequest, res pageResult, navigate, countDirty bool) {
 
 	s.CurrentDocs = res.docs
 	s.DocsNS = req.ns
+	s.DocsPage = req.page
 	s.DocsDeletable = true
 	s.DocsEditable = len(req.projection) == 0
 	s.ResultLabel = ""
@@ -540,7 +590,7 @@ func applyPage(req pageRequest, res pageResult, navigate, countDirty bool) {
 		s.CountDirty = false
 	} else if countDirty {
 		s.CountDirty = false
-		startCount(req, res.effFilter)
+		startCount(req)
 	}
 
 	s.SelectedDocs = make(map[int]bool)
@@ -566,15 +616,17 @@ func applyPage(req pageRequest, res pageResult, navigate, countDirty bool) {
 	}
 }
 
-// startCount counts matching documents in the background.
-func startCount(req pageRequest, filter bson.D) {
+// startCount counts the documents matching req in the background. A total that
+// is already known stays on screen until the new one arrives.
+func startCount(req pageRequest) {
 	s := state.S
 	s.CountEpoch++
 	epoch := s.CountEpoch
 	s.Counting = true
-	s.TotalKnown = false
+	s.CountStarted = time.Now()
 	coll := s.Client.Database(req.ns.DB).Collection(req.ns.Coll)
 	timeout := s.QueryTimeout
+	filter := req.filter
 	if filter == nil {
 		filter = bson.D{}
 	}
@@ -608,7 +660,9 @@ func startCount(req pageRequest, filter bson.D) {
 
 func NextPage() {
 	s := state.S
-	if s.ResultLabel != "" || s.LiveMode || len(s.CurrentDocs) < state.PageSize {
+	// While a page is loading, CurrentDocs is still the page before it, so
+	// advancing again would skip a page number but not its documents.
+	if s.ResultLabel != "" || s.LiveMode || s.DocsLoading || len(s.CurrentDocs) < state.PageSize {
 		return
 	}
 	if s.TotalKnown && s.TotalExact && int64(s.CurrentPage+1)*int64(state.PageSize) >= s.TotalDocs {
@@ -708,7 +762,9 @@ func liveReload() {
 	s.CurrentPage = 0
 	s.PageStarts = nil
 	s.SnapshotID = nil
-	s.CountDirty = !s.Counting
+	if !s.Counting && time.Since(s.CountStarted) >= liveCountInterval {
+		s.CountDirty = true
+	}
 	ReloadDocuments()
 }
 

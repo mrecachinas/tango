@@ -17,14 +17,14 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/mjson"
-	"tango/internal/state"
-	"tango/internal/theme"
-	"tango/internal/tui/doctable"
-	"tango/internal/tui/palette"
-	"tango/internal/tui/prompt"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/tui/doctable"
+	"github.com/mrecachinas/tango/internal/tui/palette"
+	"github.com/mrecachinas/tango/internal/tui/prompt"
 )
 
 func testModel(t *testing.T) *Model {
@@ -712,6 +712,47 @@ func TestEditorUsesExecAndCompletionOnUpdate(t *testing.T) {
 	}
 }
 
+func TestSpinnerRunsOnlyWhileLoading(t *testing.T) {
+	m := testModel(t)
+	ticks := func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				if _, ok := c().(spinner.TickMsg); ok {
+					return true
+				}
+			}
+			return false
+		}
+		_, ok := msg.(spinner.TickMsg)
+		return ok
+	}
+	if ticks(m.Init()) {
+		t.Fatal("idle program started the spinner")
+	}
+	var token int
+	_, cmd := m.Update(state.ApplyMsg{Fn: func() { token = state.BeginLoading("Loading") }})
+	for i := range 2 {
+		if !ticks(cmd) {
+			t.Fatalf("no tick %d while loading", i)
+		}
+		_, cmd = m.Update(m.spinner.Tick())
+	}
+	if _, second := m.Update(state.ApplyMsg{}); ticks(second) {
+		t.Fatal("started a second tick loop")
+	}
+	m.Update(state.ApplyMsg{Fn: func() { state.EndLoading(token) }})
+	if _, cmd = m.Update(m.spinner.Tick()); ticks(cmd) {
+		t.Fatal("spinner kept ticking when idle")
+	}
+	if _, cmd = m.Update(state.ApplyMsg{Fn: func() { state.BeginLoading("Again") }}); !ticks(cmd) {
+		t.Fatal("spinner did not restart")
+	}
+}
+
 func TestPaletteActionsAreExposed(t *testing.T) {
 	m := testModel(t)
 	commands := m.commands()
@@ -767,7 +808,6 @@ func TestJSONTokensPreserveLiteralTextWithSearch(t *testing.T) {
 		{Key: "[k]", Value: bson.D{{Key: "a", Value: int32(1)}}},
 	}
 	m.Update(state.ApplyMsg{Fn: func() { state.SetDetail("Literal tokens", mjson.Tokens(doc, true)) }})
-	m.json.SetLineNumbers(false)
 	for _, term := range []string{"", "y", "[", "name"} {
 		m.Update(state.ApplyMsg{Fn: func() { state.S.DocSearchTerm = term }})
 		assertFrame(t, m, 240, 40)

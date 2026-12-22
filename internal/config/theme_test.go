@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 func TestThemeGlobalAndProfileOverride(t *testing.T) {

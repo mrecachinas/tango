@@ -5,12 +5,13 @@ import (
 	"strings"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
 	"os/exec"
 
-	"tango/internal/config"
-	"tango/internal/mjson"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 var PageSize = 50
@@ -145,17 +146,19 @@ type AppState struct {
 	PageStarts        []PageStart // keyset paging: exclusive lower-bound _id per page
 	KeysetMode        bool        // current page was loaded with keyset paging
 	NoKeyset          map[Namespace]bool
-	SnapshotID        interface{} // max _id at first load, for stable skip paging
+	SnapshotID        interface{} // max _id at first load of a sorted query, for stable skip paging
 	CountDirty        bool        // filter changed; TotalDocs must be recounted
 	TotalDocs         int64
 	TotalKnown        bool
 	TotalExact        bool // false when TotalDocs is an estimate
 	Counting          bool
+	CountStarted      time.Time // when the last count began
 
 	// Loaded documents and where they came from. Writes must target DocsNS,
 	// never CurrentDB/CurrentColl, and are refused unless allowed below.
 	CurrentDocs   []bson.D
 	DocsNS        Namespace
+	DocsPage      int // page CurrentDocs was loaded from; CurrentPage may be ahead
 	DocsDeletable bool
 	DocsEditable  bool   // false for projected or aggregated results
 	ResultLabel   string // non-empty for ad-hoc result sets (findOne/aggregate)
@@ -175,6 +178,7 @@ type AppState struct {
 	DocsEpoch   uint64
 	CountEpoch  uint64
 	StatsEpoch  uint64
+	OpenEpoch   uint64 // see BeginOpen
 	DocsLoading bool
 
 	// Database/collection metadata.
@@ -191,10 +195,9 @@ type AppState struct {
 	SelectedDocs map[int]bool
 
 	// Persisted state
-	LastDB          string
-	LastCollection  string
-	QueryHistory    []string
-	QueryHistoryIdx int // for arrow-up navigation, -1 = not browsing
+	LastDB         string
+	LastCollection string
+	QueryHistory   []string
 
 	// RBAC: Privileges is nil when the server doesn't enforce auth.
 	ReadOnly   bool
@@ -231,6 +234,17 @@ type AppState struct {
 // S is the global singleton application state.
 var S *AppState
 
+// BeginOpen is called when an operation starts whose result will take over
+// the content pane, such as an aggregation or explain. The returned func
+// reports whether the user has opened something else since, in which case the
+// result must not be shown.
+func BeginOpen() (superseded func() bool) {
+	s := S
+	s.OpenEpoch++
+	epoch := s.OpenEpoch
+	return func() bool { return s.OpenEpoch != epoch }
+}
+
 func ToFloat64(v interface{}) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -248,6 +262,7 @@ func ToFloat64(v interface{}) (float64, bool) {
 // ClearDocPanel resets loaded documents and cancels in-flight loads.
 func ClearDocPanel() {
 	s := S
+	s.OpenEpoch++
 	s.DocsEpoch++
 	s.CountEpoch++
 	s.DocsLoading = false
@@ -284,19 +299,6 @@ func ResetBrowse() {
 	s.QueryLimit = 0
 }
 
-func GetSelectedCollName() string {
-	return S.SelectedColl
-}
-
-// ListLabel formats an entry without terminal markup.
-func ListLabel(e ListEntry) string {
-	label := e.Name
-	if e.Info != "" {
-		label += " (" + e.Info + ")"
-	}
-	return label
-}
-
 // FormatSort renders a sort spec like "a ↑ b ↓".
 func FormatSort(sort bson.D) string {
 	parts := make([]string, 0, len(sort))
@@ -308,18 +310,6 @@ func FormatSort(sort bson.D) string {
 		parts = append(parts, e.Key+" "+arrow)
 	}
 	return strings.Join(parts, " ")
-}
-
-// TotalPages returns the page count, or -1 when the total is unknown.
-func TotalPages() int64 {
-	if !S.TotalKnown {
-		return -1
-	}
-	p := (S.TotalDocs + int64(PageSize) - 1) / int64(PageSize)
-	if p == 0 {
-		p = 1
-	}
-	return p
 }
 
 func FormatDocListTitle() string {

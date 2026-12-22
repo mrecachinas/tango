@@ -1,7 +1,7 @@
 package jsonview
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,9 +9,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
+
+func (m *Model) SetText(text string) {
+	m.SetTokens([]mjson.Token{{Kind: mjson.Text, Text: text}})
+}
 
 func key(code rune, text string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code, Text: text} }
 
@@ -35,31 +39,45 @@ func dimensions(t *testing.T, view string, w, h int) {
 }
 
 func TestFindMatches(t *testing.T) {
-	tests := []struct {
+	for _, tt := range []struct {
 		hay, term string
-		want      []Match
+		want      []string
 	}{
-		{"Name name NAME", "name", []Match{{0, 4}, {5, 9}, {10, 14}}},
-		{"aaaaa", "aa", []Match{{0, 2}, {2, 4}}},
-		{"Äa äA", "äa", []Match{{0, 2}, {3, 5}}},
-		{"Σςσ", "σ", []Match{{0, 1}, {2, 3}}},
-		{"a\nB", "A\nb", []Match{{0, 3}}},
+		{"Name name NAME", "name", []string{"Name", "name", "NAME"}},
+		{"aaaaa", "aa", []string{"aa", "aa"}},
+		{"aab aaab", "aab", []string{"aab", "aab"}},
+		{"Äa äA", "äa", []string{"Äa", "äA"}},
+		{"Σςσ", "σ", []string{"Σ", "σ"}},
+		{"a\nB", "A\nb", []string{"a\nB"}},
 		{"x", "", nil},
 		{"", "x", nil},
 		{"x", "xx", nil},
+	} {
+		var got []string
+		end := 0
+		for _, found := range findMatches(tt.hay, tt.term) {
+			if found.start < end {
+				t.Errorf("%q in %q: overlapping matches", tt.term, tt.hay)
+			}
+			end = found.end
+			got = append(got, tt.hay[found.start:found.end])
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%q in %q: matches = %q, want %q", tt.term, tt.hay, got, tt.want)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.hay+"/"+tt.term, func(t *testing.T) {
-			// Splitting tokens must not split the search space.
-			var toks []mjson.Token
-			for _, r := range tt.hay {
-				toks = append(toks, mjson.Token{Kind: mjson.String, Text: string(r)})
-			}
-			got := FindMatches(toks, tt.term)
-			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
-				t.Fatalf("matches = %v, want %v", got, tt.want)
-			}
-		})
+}
+
+func TestMatchesSpanTokensAndWrappedLines(t *testing.T) {
+	m := New([]mjson.Token{{Kind: mjson.Key, Text: "ab"}, {Kind: mjson.String, Text: "cd界ef"}})
+	m.SetSize(3, 4)
+	m.SetSearch("bcd界")
+	hl := theme.Current().MatchHL.Bold(true).Underline(true)
+	rows := strings.Split(m.View(), "\n")
+	for i, want := range []string{theme.Current().JSONKey.Render("a") + hl.Render("b") + hl.Render("c"), hl.Render("d界"), theme.Current().JSONString.Render("ef")} {
+		if got := strings.TrimRight(rows[i], " "); got != want {
+			t.Errorf("row %d = %q, want %q", i, got, want)
+		}
 	}
 }
 
@@ -120,21 +138,32 @@ func TestMatchHighlightAndCurrent(t *testing.T) {
 	}
 }
 
-func TestWrapDimensionsAndGutter(t *testing.T) {
+func TestWrapDimensions(t *testing.T) {
 	m := New()
-	m.SetText("👩‍💻 界 abcdefg\ne\u0301中\t123\nlast")
-	for _, gutter := range []bool{false, true} {
-		m.SetLineNumbers(gutter)
-		for _, w := range []int{0, 1, 2, 3, 4, 5, 7, 9, 20, 40} {
-			for _, h := range []int{0, 1, 2, 9} {
-				m.SetSize(w, h)
-				dimensions(t, m.View(), w, h)
+	m.SetText("👩‍💻 界 abcdefg\ne\u0301中\t123\nabc\tx\n\nlast")
+	for _, w := range []int{0, 1, 2, 3, 4, 5, 7, 9, 20, 40} {
+		for _, h := range []int{0, 1, 2, 9} {
+			m.SetSize(w, h)
+			dimensions(t, m.View(), w, h)
+		}
+		if w >= 2 && w < 40 {
+			// Wrapping must neither drop nor widen a row.
+			m.SetSize(w, m.LineCount())
+			for _, row := range strings.Split(ansi.Strip(m.View()), "\n") {
+				if strings.Contains(row, "…") {
+					t.Fatalf("width %d: row was cut: %q", w, row)
+				}
 			}
 		}
 	}
-	m.SetSize(10, 6)
-	if got := ansi.Strip(m.View()); !strings.HasPrefix(got, "1 ") || !strings.Contains(got, "\n2 ") {
-		t.Fatalf("missing line numbers: %q", got)
+	m.SetSize(6, 9)
+	want := "👩‍💻 界|abcdef|g|e\u0301中 12|3|abc x||last"
+	var rows []string
+	for _, row := range strings.Split(ansi.Strip(m.View()), "\n") {
+		rows = append(rows, strings.TrimRight(row, " "))
+	}
+	if got := strings.TrimRight(strings.Join(rows, "|"), "|"); got != want {
+		t.Fatalf("rows = %q", got)
 	}
 }
 
@@ -143,8 +172,8 @@ func TestNavigationAndSearchReveal(t *testing.T) {
 	m.SetText("first\nsecond\nneedle\nfourth\nfifth\nNEEDLE\nlast")
 	m.SetSize(12, 2)
 	m.SetSearch("needle")
-	if m.Offset() != 1 {
-		t.Fatalf("first match not revealed: %d", m.Offset())
+	if m.offset != 1 {
+		t.Fatalf("first match not revealed: %d", m.offset)
 	}
 	m.Update(key('n', "n"))
 	if m.MatchInfo() != "2/2" || !strings.Contains(ansi.Strip(m.View()), "NEEDLE") {
@@ -197,7 +226,7 @@ func TestCacheAndTokenReplacement(t *testing.T) {
 		t.Fatal("height, search, or rendering unnecessarily rebuilt wrapped lines")
 	}
 	m.SetTokens([]mjson.Token{{Text: "error", Kind: mjson.Error}})
-	if m.LineCount() != 1 || m.Offset() != 0 || m.MatchInfo() != "no matches" {
+	if m.LineCount() != 1 || m.offset != 0 || m.MatchInfo() != "no matches" {
 		t.Fatal("token replacement retained old state")
 	}
 	if !strings.Contains(m.View(), theme.Current().JSONError.Render("error")) {

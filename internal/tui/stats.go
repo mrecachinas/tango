@@ -7,8 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/state"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 // Server stats is a viewport, not a selectable list: :killop takes an explicit
@@ -45,21 +45,21 @@ func (m *statsModel) rebuild() {
 	m.lines = nil
 	if len(m.sections) == 0 {
 		for _, line := range strings.Split(m.fallback, "\n") {
-			m.lines = append(m.lines, t.Faint.Render(lineText(line)))
+			m.lines = append(m.lines, t.Faint.Render(theme.PlainLine(line)))
 		}
 	} else {
-		m.lines = append(m.lines, t.Faint.Render(lineText(m.updated)))
+		m.lines = append(m.lines, t.Faint.Render(theme.PlainLine(m.updated)))
 		for _, section := range m.sections {
-			title := lineText(section.Title)
+			title := theme.PlainLine(section.Title)
 			if title != "" {
 				title = strings.ToUpper(title[:1]) + strings.ToLower(title[1:])
 			}
-			heading := t.Text.Bold(true).Render(title) + " " + t.Muted.Render(lineText(section.Note))
+			heading := t.Text.Bold(true).Render(title) + " " + t.Muted.Render(theme.PlainLine(section.Note))
 			m.lines = append(m.lines, "", heading)
 			if len(section.Lines) > 0 {
 				for _, line := range section.Lines {
 					indent := strings.Repeat(" ", line.Indent)
-					wrapped := ansi.Wrap(lineText(line.Text), max(1, m.width-line.Indent), "")
+					wrapped := ansi.Wrap(theme.PlainLine(line.Text), max(1, m.width-line.Indent), "")
 					for _, w := range strings.Split(wrapped, "\n") {
 						m.lines = append(m.lines, indent+toneStyle(t, line.Tone).Render(w))
 					}
@@ -67,7 +67,7 @@ func (m *statsModel) rebuild() {
 				continue
 			}
 			if section.Empty != "" {
-				for _, line := range strings.Split(ansi.Wrap(lineText(section.Empty), max(1, m.width), ""), "\n") {
+				for _, line := range strings.Split(ansi.Wrap(theme.PlainLine(section.Empty), max(1, m.width), ""), "\n") {
 					m.lines = append(m.lines, t.Faint.Render(line))
 				}
 				continue
@@ -147,7 +147,7 @@ func statsRow(row []string, columns []state.StatsColumn, widths []int) string {
 	for i, column := range columns {
 		text := ""
 		if i < len(row) {
-			text = ansi.Truncate(lineText(row[i]), widths[i], "…")
+			text = ansi.Truncate(theme.PlainLine(row[i]), widths[i], "…")
 		}
 		if column.Right {
 			text = strings.Repeat(" ", max(0, widths[i]-ansi.StringWidth(text))) + text
@@ -193,5 +193,5 @@ func (m *statsModel) Update(msg tea.Msg) tea.Cmd {
 }
 
 func (m *statsModel) View() string {
-	return fitScreen(strings.Join(m.lines[m.offset:], "\n"), m.width, m.height)
+	return theme.FitBox(strings.Join(m.lines[m.offset:], "\n"), m.width, m.height)
 }
