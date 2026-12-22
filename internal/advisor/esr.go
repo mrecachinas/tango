@@ -6,6 +6,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // Key is one field of an index key pattern. Dir is 1 or -1 for ordinary
@@ -101,7 +103,7 @@ func KeysDoc(keys []Key) bson.D {
 }
 
 // KeysString renders keys like {a: 1, b: -1}.
-func KeysString(keys []Key) string { return compact(KeysDoc(keys), 0) }
+func KeysString(keys []Key) string { return mjson.Compact(KeysDoc(keys)) }
 
 func (ix Index) usable(sparseOK bool) bool {
 	if ix.Hidden || ix.Partial || ix.Special || ix.Collation {

@@ -2,10 +2,11 @@ package doctable
 
 import (
 	"reflect"
-	"sort"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 const (
@@ -68,9 +69,9 @@ func asDocument(value any) (bson.D, bool) {
 	case bson.D:
 		return v, true
 	case bson.M:
-		return mapDocument(v), true
+		return mjson.MapToD(v), true
 	case map[string]any:
-		return mapDocument(v), true
+		return mjson.MapToD(v), true
 	case bson.Raw:
 		var d bson.D
 		if bson.Unmarshal(v, &d) == nil {
@@ -78,19 +79,6 @@ func asDocument(value any) (bson.D, bool) {
 		}
 	}
 	return nil, false
-}
-
-func mapDocument(m map[string]any) bson.D {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	d := make(bson.D, 0, len(keys))
-	for _, key := range keys {
-		d = append(d, bson.E{Key: key, Value: m[key]})
-	}
-	return d
 }
 
 func arrayLength(value any) (int, bool) {

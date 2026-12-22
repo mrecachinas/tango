@@ -145,9 +145,6 @@ func (m *Model) ToggleMode() {
 	m.clampJSONOffset()
 }
 
-// Columns returns a copy of the derived column names, in display order.
-func (m *Model) Columns() []string { return append([]string(nil), m.columns...) }
-
 type visibleColumn struct {
 	index int
 	width int
@@ -397,35 +394,35 @@ func (m *Model) View() string {
 	}
 	t := theme.Current()
 	lines := make([]string, m.height)
-	blank := fit("", m.width)
+	blank := theme.FitWidth("", m.width)
 	for i := range lines {
 		lines[i] = blank
 	}
 	if len(m.docs) == 0 {
-		text := fit(m.emptyText, m.width)
+		text := theme.FitWidth(m.emptyText, m.width)
 		left := max(0, (m.width-ansi.StringWidth(ansi.Truncate(m.emptyText, m.width, "…")))/2)
-		lines[(m.height-1)/2] = t.Faint.Render(fit(strings.Repeat(" ", left)+strings.TrimRight(text, " "), m.width))
+		lines[(m.height-1)/2] = t.Faint.Render(theme.FitWidth(strings.Repeat(" ", left)+strings.TrimRight(text, " "), m.width))
 		return strings.Join(lines, "\n")
 	}
 	columns := m.visibleColumns()
 	start := 0
 	if m.mode == ModeTable {
 		var header strings.Builder
-		header.WriteString(fit("", min(gutterWidth, m.width)))
+		header.WriteString(theme.FitWidth("", min(gutterWidth, m.width)))
 		for i, column := range columns {
 			if i > 0 {
 				header.WriteString(strings.Repeat(" ", columnGap))
 			}
-			header.WriteString(fit(escapeControls(m.columns[column.index]), column.width))
+			header.WriteString(theme.FitWidth(escapeControls(m.columns[column.index]), column.width))
 		}
-		lines[0] = t.Header.Render(fit(header.String(), m.width))
+		lines[0] = t.Header.Render(theme.FitWidth(header.String(), m.width))
 		start = 1
 	}
 	for y, index := start, m.top; y < m.height && index < len(m.docs); y, index = y+1, index+1 {
 		cursor := index == m.cursor
 		gutter := m.renderGutter(index, cursor, t)
 		if m.mode == ModeJSON {
-			lines[y] = fit(gutter+m.renderJSON(index, max(0, m.width-gutterWidth), cursor, t), m.width)
+			lines[y] = theme.FitWidth(gutter+m.renderJSON(index, max(0, m.width-gutterWidth), cursor, t), m.width)
 			if cursor {
 				lines[y] = theme.CursorLine(lines[y], m.width)
 			}
@@ -435,13 +432,13 @@ func (m *Model) View() string {
 		row.WriteString(gutter)
 		for i, column := range columns {
 			if i > 0 {
-				row.WriteString(rowStyle(t.Text, cursor, t).Render(strings.Repeat(" ", columnGap)))
+				row.WriteString(t.Row(t.Text, cursor).Render(strings.Repeat(" ", columnGap)))
 			}
 			row.WriteString(renderCell(m.cells[index][column.index], column.width, cursor, t))
 		}
 		padding := max(0, m.width-ansi.StringWidth(row.String()))
 		if padding > 0 {
-			row.WriteString(rowStyle(t.Text, cursor, t).Render(strings.Repeat(" ", padding)))
+			row.WriteString(t.Row(t.Text, cursor).Render(strings.Repeat(" ", padding)))
 		}
 		lines[y] = row.String()
 		if cursor {
@@ -458,14 +455,14 @@ func (m *Model) renderGutter(index int, cursor bool, t *theme.Theme) string {
 		if cursor {
 			mark = "▎"
 		}
-		b.WriteString(rowStyle(t.Accent, cursor, t).Render(mark))
+		b.WriteString(t.Row(t.Accent, cursor).Render(mark))
 	}
 	if m.width > 1 {
 		mark := " "
 		if m.selected[index] {
 			mark = "●"
 		}
-		b.WriteString(rowStyle(t.SelectMark, cursor, t).Render(mark))
+		b.WriteString(t.Row(t.SelectMark, cursor).Render(mark))
 	}
 	return b.String()
 }
@@ -495,7 +492,7 @@ func (m *Model) renderJSON(index, width int, cursor bool, t *theme.Theme) string
 			continue
 		}
 		segment := token.cut(max(0, offset-position), end-position)
-		b.WriteString(rowStyle(tokenStyle(t, token.kind), cursor, t).Render(segment))
+		b.WriteString(t.Row(t.Token(token.kind), cursor).Render(segment))
 		used += ansi.StringWidth(segment)
 		position = next
 		if position >= end {
@@ -503,9 +500,9 @@ func (m *Model) renderJSON(index, width int, cursor bool, t *theme.Theme) string
 		}
 	}
 	if truncated {
-		b.WriteString(rowStyle(t.JSONPunct, cursor, t).Render("…"))
+		b.WriteString(t.Row(t.JSONPunct, cursor).Render("…"))
 		used++
 	}
-	b.WriteString(rowStyle(t.Text, cursor, t).Render(strings.Repeat(" ", max(0, width-used))))
+	b.WriteString(t.Row(t.Text, cursor).Render(strings.Repeat(" ", max(0, width-used))))
 	return b.String()
 }

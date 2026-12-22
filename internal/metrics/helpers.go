@@ -1,20 +1,10 @@
 package metrics
 
 import (
-	"fmt"
-	"time"
-
 	"go.mongodb.org/mongo-driver/bson"
 
 	"github.com/mrecachinas/tango/internal/state"
 )
-
-func extractUptime(ss bson.M) string {
-	if u, ok := state.ToFloat64(ss["uptime"]); ok {
-		return formatDuration(time.Duration(u) * time.Second)
-	}
-	return "?"
-}
 
 func extractConnections(ss bson.M) (current, available int) {
 	if ss == nil {
@@ -147,17 +137,4 @@ func networkBytesOut(ss bson.M) (float64, bool) {
 		return state.ToFloat64(net["bytesOut"])
 	}
 	return 0, false
-}
-
-func formatDuration(d time.Duration) string {
-	days := int(d.Hours()) / 24
-	hours := int(d.Hours()) % 24
-	mins := int(d.Minutes()) % 60
-	if days > 0 {
-		return fmt.Sprintf("%dd%dh%dm", days, hours, mins)
-	}
-	if hours > 0 {
-		return fmt.Sprintf("%dh%dm", hours, mins)
-	}
-	return fmt.Sprintf("%dm", mins)
 }

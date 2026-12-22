@@ -50,7 +50,6 @@ func ExecuteQuery(queryStr string) {
 	}
 
 	state.AddToQueryHistory(queryStr)
-	s.QueryHistoryIdx = -1
 
 	if strings.HasPrefix(queryStr, ":") {
 		executeCommand(queryStr[1:])
@@ -66,7 +65,7 @@ func ExecuteQuery(queryStr string) {
 		state.ShowError("Select a database and collection first,\nor use db.collection.find({...})")
 		return
 	}
-	filter, err := parseFilter(queryStr)
+	filter, err := mjson.ParseDoc(queryStr)
 	if err != nil {
 		state.ShowError(fmt.Sprintf("Invalid filter: %s\n\nTry: {key: \"value\"} or db.collection.find({key: \"value\"})", err))
 		return
@@ -432,17 +431,9 @@ func aggregate(ctx context.Context, coll *mongo.Collection, p mongo.Pipeline, op
 	return docs, false, cur.Err()
 }
 
-// GetAutocompleteSuggestions returns raw query/command completions.
+// GetAutocompleteSuggestions returns completions for a query, or for a command
+// when the text starts with a colon.
 func GetAutocompleteSuggestions(currentText string) []string {
-	return rawSuggestions(currentText)
-}
-
-// SuggestionText returns the raw text for an autocomplete entry.
-func SuggestionText(entry string) string {
-	return entry
-}
-
-func rawSuggestions(currentText string) []string {
 	s := state.S
 	text := strings.TrimLeft(currentText, " ")
 	if strings.HasPrefix(text, ":") {
@@ -477,7 +468,7 @@ func rawSuggestions(currentText string) []string {
 	return suggestions
 }
 
-func showPanel(_ string) {
+func showSidebar() {
 	s := state.S
 	s.WideMode = false
 	s.Focus = "sidebar"
@@ -592,13 +583,13 @@ func executeCommand(cmd string) {
 
 	case "use", "database", "db":
 		if len(args) < 1 {
-			showPanel("databases")
+			showSidebar()
 			return
 		}
 		documents.SelectDatabase(args[0], nil)
 
 	case "databases", "dbs":
-		showPanel("databases")
+		showSidebar()
 
 	case "collection", "coll":
 		if s.CurrentDB == "" {
@@ -606,7 +597,7 @@ func executeCommand(cmd string) {
 			return
 		}
 		if len(args) < 1 {
-			showPanel("collections")
+			showSidebar()
 			return
 		}
 		documents.SelectCollection(args[0])
@@ -616,7 +607,7 @@ func executeCommand(cmd string) {
 			state.ShowError("Select a database first")
 			return
 		}
-		showPanel("collections")
+		showSidebar()
 
 	case "refresh":
 		documents.Refresh()

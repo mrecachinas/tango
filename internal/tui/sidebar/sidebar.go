@@ -10,7 +10,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
@@ -122,16 +121,6 @@ func (m *Model) Selected() (db, coll string) {
 		return r.DB, r.Coll
 	}
 	return "", ""
-}
-
-// Rows returns a snapshot, so tests and callers cannot mutate component state.
-func (m *Model) Rows() []Row {
-	m.refresh()
-	rows := append([]Row(nil), m.rows...)
-	for i := range rows {
-		rows[i].MatchedIndexes = append([]int(nil), rows[i].MatchedIndexes...)
-	}
-	return rows
 }
 
 // SelectPath expands the parent when selecting a collection. A path hidden by
@@ -379,7 +368,7 @@ func (m *Model) View() string {
 			}
 		} else {
 			// Keep the insertion cursor visible even after a long filter.
-			text := cleanLine(m.filter)
+			text := theme.PlainLine(m.filter)
 			if w := max(0, m.width-3); ansi.StringWidth(text) > w {
 				text = ansi.TruncateLeft(text, ansi.StringWidth(text)-w, "")
 				text = ansi.Truncate(text, w, "")
@@ -389,23 +378,23 @@ func (m *Model) View() string {
 				line += t.Accent.Render("▏")
 			}
 		}
-		lines[y] = fitWidth(line, m.width)
+		lines[y] = theme.FitWidth(line, m.width)
 	}
 	return strings.Join(lines, "\n")
 }
 
 func (m *Model) renderRow(row Row, selected bool) string {
 	t := theme.Current()
-	text := rowStyle(t.Text, selected)
-	muted := rowStyle(t.Muted, selected)
-	faint := rowStyle(t.Faint, selected)
-	accent := rowStyle(t.Accent, selected)
+	text := t.Row(t.Text, selected)
+	muted := t.Row(t.Muted, selected)
+	faint := t.Row(t.Faint, selected)
+	accent := t.Row(t.Accent, selected)
 	nameStyle := text
 	if row.Dim {
 		nameStyle = faint
 	}
 	if row.DB == m.activeDB && (row.Coll == "" || row.Coll == m.activeColl) {
-		nameStyle = rowStyle(t.AccentBold, selected)
+		nameStyle = t.Row(t.AccentBold, selected)
 	}
 	prefix := "    "
 	if row.Coll == "" && !row.Loading {
@@ -414,7 +403,7 @@ func (m *Model) renderRow(row Row, selected bool) string {
 			prefix = "▾ "
 		}
 	}
-	name := cleanLine(row.Name)
+	name := theme.PlainLine(row.Name)
 	if row.Loading {
 		nameStyle = faint
 	}
@@ -441,21 +430,21 @@ func (m *Model) renderRow(row Row, selected bool) string {
 		i += runes
 		name = name[len(cluster):]
 	}
-	info := cleanLine(row.Info)
+	info := theme.PlainLine(row.Info)
 	infoWidth := min(ansi.StringWidth(info), m.width)
 	leftWidth := m.width
 	if infoWidth > 0 {
 		leftWidth = max(0, m.width-infoWidth-1)
 	}
 	left := text.Render(prefix) + label.String()
-	left = fitWidth(left, leftWidth)
+	left = theme.FitWidth(left, leftWidth)
 	line := left
 	if infoWidth > 0 {
 		gap := m.width - leftWidth - infoWidth
 		line += text.Render(strings.Repeat(" ", max(0, gap))) +
 			muted.Render(ansi.Truncate(info, infoWidth, "…"))
 	}
-	line = fitWidth(line, m.width)
+	line = theme.FitWidth(line, m.width)
 	if selected {
 		line = theme.CursorLine(line, m.width)
 	}
@@ -464,13 +453,6 @@ func (m *Model) renderRow(row Row, selected bool) string {
 
 func systemDB(name string) bool {
 	return name == "admin" || name == "config" || name == "local"
-}
-
-func rowStyle(style lipgloss.Style, selected bool) lipgloss.Style {
-	if selected {
-		return style.Inherit(theme.Current().CursorRow)
-	}
-	return style
 }
 
 func printable(msg tea.KeyPressMsg) string {
@@ -490,19 +472,3 @@ func printable(msg tea.KeyPressMsg) string {
 }
 
 func nonSpace(s string) bool { return strings.TrimSpace(s) != "" }
-
-func cleanLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-
-		return r
-	}, ansi.Strip(s))
-}
-
-func fitWidth(s string, w int) string {
-	s = theme.FitWidth(s, w)
-	// Truncation at a double-width rune can leave one unused cell.
-	return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
-}

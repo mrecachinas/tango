@@ -150,7 +150,7 @@ func TestWidthFitting(t *testing.T) {
 	assertDimensions(t, m)
 }
 
-func TestColumnWidthsAndCopies(t *testing.T) {
+func TestColumnWidths(t *testing.T) {
 	longHeader := strings.Repeat("h", 40)
 	m := New()
 	m.SetDocs([]bson.D{{
@@ -161,10 +161,8 @@ func TestColumnWidthsAndCopies(t *testing.T) {
 	if want := []int{8, 32, 40}; !reflect.DeepEqual(m.widths, want) {
 		t.Fatalf("natural widths = %v, want %v", m.widths, want)
 	}
-	copy := m.Columns()
-	copy[0] = "changed"
-	if m.Columns()[0] != "_id" {
-		t.Fatal("Columns leaked internal storage")
+	if m.columns[0] != "_id" {
+		t.Fatalf("columns = %q", m.columns)
 	}
 	m.SetDocs([]bson.D{{{Key: "str", Value: "short"}}})
 	if m.widths[0] != 5 {
@@ -262,16 +260,16 @@ func TestHorizontalNavigationAndPageRefresh(t *testing.T) {
 		t.Fatal("page refresh reset horizontal position")
 	}
 	m.Update(keyMsg("$"))
-	if m.firstColumn != len(m.Columns())-1 {
+	if m.firstColumn != len(m.columns)-1 {
 		t.Fatal("$ did not jump to last column")
 	}
 	m.Update(keyMsg("l"))
-	if m.firstColumn != len(m.Columns())-1 {
+	if m.firstColumn != len(m.columns)-1 {
 		t.Fatal("right did not clamp")
 	}
 	m.Update(keyMsg("h"))
 	m.Update(keyMsg("left"))
-	if m.firstColumn != len(m.Columns())-3 {
+	if m.firstColumn != len(m.columns)-3 {
 		t.Fatal("left navigation did not move by columns")
 	}
 	m.SetDocs([]bson.D{{{Key: "a", Value: 1}, {Key: "b", Value: 2}}})
@@ -441,7 +439,7 @@ func TestJSONStylesAndFullWidthCursorFill(t *testing.T) {
 	expected.WriteString(th.Accent.Inherit(th.CursorRow).Render("▎"))
 	expected.WriteString(th.SelectMark.Inherit(th.CursorRow).Render(" "))
 	for _, token := range mjson.Tokens(m.docs[0], false) {
-		expected.WriteString(tokenStyle(th, token.Kind).Inherit(th.CursorRow).Render(token.Text))
+		expected.WriteString(th.Token(token.Kind).Inherit(th.CursorRow).Render(token.Text))
 	}
 	expected.WriteString(th.Text.Inherit(th.CursorRow).Render(strings.Repeat(" ", 78-m.jsonWidth)))
 	if got := strings.Split(m.View(), "\n")[0]; got != theme.CursorLine(expected.String(), m.width) {

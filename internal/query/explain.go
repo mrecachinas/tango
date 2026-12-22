@@ -121,7 +121,6 @@ func explainCommand(q shellQuery) (bson.D, error) {
 		}
 		if q.Method == "findOne" {
 			limit = 1
-			cmd = append(cmd, bson.E{Key: "singleBatch", Value: true})
 		}
 		cmd = opt(cmd, "projection", proj)
 		cmd = opt(cmd, "sort", sort)
@@ -239,7 +238,7 @@ func runExplainCommand(args string) {
 			break
 		}
 		var filter bson.D
-		if filter, err = parseFilter(args); err == nil {
+		if filter, err = mjson.ParseDoc(args); err == nil {
 			err = explainBrowse(filter, s.CurrentSort, s.CurrentProjection, verbosity)
 		}
 	case len(args) > 1 && (args[0] == 'Q' || args[0] == 'q'):

@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"go.mongodb.org/mongo-driver/bson"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // Stage is one node of a query plan tree.
@@ -180,7 +182,7 @@ func ParseExplain(raw bson.D) (*Plan, error) {
 
 func (p *Plan) applyStats(es bson.D) {
 	p.HasStats = true
-	if _, ok := mjsonHas(es, "executionSuccess"); ok {
+	if _, ok := mjson.Get(es, "executionSuccess"); ok {
 		p.Success = getBool(es, "executionSuccess")
 	}
 	p.Error = getStr(es, "errorMessage")
@@ -207,15 +209,6 @@ func (p *Plan) applyStats(es bson.D) {
 			}
 		}
 	}
-}
-
-func mjsonHas(d bson.D, key string) (interface{}, bool) {
-	for _, e := range d {
-		if e.Key == key {
-			return e.Value, true
-		}
-	}
-	return nil, false
 }
 
 func pipeStage(st bson.D) PipeStage {
@@ -460,7 +453,7 @@ func Assess(p *Plan, op *Op, indexSpecs []bson.D) Analysis {
 			case st.Name == "SORT":
 				needIndex = true
 				add(Warn, "In-memory sort on %s: no index provides this order, so matching documents are buffered and sorted before any are returned.",
-					compact(get(st.Spec, "sortPattern"), 120))
+					mjson.CompactN(get(st.Spec, "sortPattern"), 120))
 				if getBool(st.Spec, "usedDisk") || getInt(st.Spec, "spills") > 0 {
 					add(Bad, "The sort exceeded its memory limit and spilled to disk.")
 				}

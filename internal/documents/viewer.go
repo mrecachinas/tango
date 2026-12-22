@@ -8,10 +8,11 @@ import (
 	"github.com/mrecachinas/tango/internal/state"
 )
 
-func DocTitle(doc bson.D, _ state.Namespace, viewLabel string) string {
+// docTitle names a document by its _id.
+func docTitle(doc bson.D) string {
 	id, ok := mjson.Get(doc, "_id")
 	if !ok {
-		return viewLabel
+		return "Document"
 	}
 	idStr := mjson.Compact(id)
 	switch v := id.(type) {
@@ -33,7 +34,7 @@ func ExpandDocument(index int) {
 
 func showDocument(doc bson.D, ns state.Namespace, editable bool) {
 	s := state.S
-	state.SetDetail(DocTitle(doc, ns, "Document"), mjson.Tokens(doc, true))
+	state.SetDetail(docTitle(doc), mjson.Tokens(doc, true))
 	s.ExpandedDoc, s.ExpandedNS, s.ExpandedEditable = doc, ns, editable
 	s.View = "tree"
 }

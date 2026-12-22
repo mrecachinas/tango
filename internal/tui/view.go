@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -25,7 +24,7 @@ func (m *Model) showSidebar() bool {
 }
 
 func (m *Model) resize() {
-	m.prompt.SetSize(m.width, 1)
+	m.prompt.SetWidth(m.width)
 	headerHeight := chrome.HeaderHeight(m.expandedHeader)
 	m.bodyHeight = max(0, m.height-headerHeight-1-m.prompt.Height())
 	m.sidebarWidth = 0
@@ -57,12 +56,12 @@ func (m *Model) View() tea.View {
 	s := state.S
 	content := ""
 	if m.width < 40 || m.height < 8 || m.bodyHeight < 3 {
-		content = fitScreen(theme.Current().Warn.Render("Terminal too small — resize to at least 40×8"), m.width, m.height)
+		content = theme.FitBox(theme.Current().Warn.Render("Terminal too small — resize to at least 40×8"), m.width, m.height)
 	} else {
 		snapshot := m.snapshot
 		snapshot.HostLabel, snapshot.ReadOnly = s.HostLabel, s.ReadOnly
 		snapshot.DBCount, snapshot.CollectionCount = s.CachedDBCount, s.CachedCollCount
-		header := chrome.Header(snapshot, nil, m.width, m.expandedHeader)
+		header := chrome.Header(snapshot, m.width, m.expandedHeader)
 		title, info, body := m.content()
 		right := theme.Pane(title, info, body, m.width-m.sidebarWidth, m.bodyHeight, s.Focus == "content")
 		if m.sidebarWidth > 0 {
@@ -84,7 +83,7 @@ func (m *Model) View() tea.View {
 			parts = append(parts, m.prompt.View())
 		}
 		parts = append(parts, footer)
-		content = fitScreen(strings.Join(parts, "\n"), m.width, m.height)
+		content = strings.Join(parts, "\n")
 		switch m.overlay {
 		case "palette":
 			content = overlay.Place(content, m.palette.View(), m.width, m.height)
@@ -98,25 +97,9 @@ func (m *Model) View() tea.View {
 			}
 		}
 	}
-	v := tea.NewView(fitScreen(content, m.width, m.height))
+	v := tea.NewView(theme.FitBox(content, m.width, m.height))
 	v.AltScreen, v.WindowTitle = true, "tango"
 	return v
-}
-
-func fitScreen(text string, width, height int) string {
-	if height <= 0 {
-		return ""
-	}
-	lines := strings.Split(text, "\n")
-	out := make([]string, height)
-	for i := range out {
-		line := ""
-		if i < len(lines) {
-			line = lines[i]
-		}
-		out[i] = theme.FitWidth(line, width)
-	}
-	return strings.Join(out, "\n")
 }
 
 func (m *Model) content() (title, info, body string) {
@@ -158,9 +141,9 @@ func (m *Model) content() (title, info, body string) {
 			info += " · " + columns
 		}
 	}
-	title = lineText(title)
+	title = theme.PlainLine(title)
 	if s.View != "list" {
-		info = lineText(info)
+		info = theme.PlainLine(info)
 	}
 	info = ansi.Truncate(info, max(0, (m.width-m.sidebarWidth)/2), "…")
 	return title, info, body
@@ -173,7 +156,7 @@ func (m *Model) detailTitle(title string) string {
 		if ns.DB != "" && ns.Coll != "" {
 			title = ns.DB + " › " + ns.Coll
 		}
-		id := lineText(s.DetailTitle)
+		id := theme.PlainLine(s.DetailTitle)
 		if value, ok := mjson.Get(s.ExpandedDoc, "_id"); ok {
 			if oid, ok := value.(primitive.ObjectID); ok {
 				id = "…" + oid.Hex()[18:]
@@ -192,28 +175,19 @@ func (m *Model) detailTitle(title string) string {
 
 func documentInfo() string {
 	s := state.S
-	info := lineText(state.FormatDocListTitle())
+	info := theme.PlainLine(state.FormatDocListTitle())
 	if info == "" {
 		return ""
 	}
 	t := theme.Current()
 	if len(s.CurrentFilter) > 0 || len(s.CurrentProjection) > 0 || s.QuerySkip > 0 || s.QueryLimit > 0 {
-		query := lineText(mjson.Compact(s.CurrentFilter))
+		query := theme.PlainLine(mjson.Compact(s.CurrentFilter))
 		if start := strings.Index(info, query); start >= 0 {
 			end := start + len(query)
 			return t.Muted.Render(info[:start]) + t.Info.Render(query) + t.Muted.Render(info[end:])
 		}
 	}
 	return t.Muted.Render(info)
-}
-
-func lineText(text string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, ansi.Strip(text))
 }
 
 func (m *Model) mode() string {

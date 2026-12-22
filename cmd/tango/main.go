@@ -104,7 +104,6 @@ func main() {
 		QueryTimeout:    timeout,
 		RefreshInterval: refresh,
 		SelectedDocs:    make(map[int]bool),
-		QueryHistoryIdx: -1,
 		Privileges:      privs,
 		ReadOnly:        !privs.AnyWrite(),
 		NoKeyset:        map[state.Namespace]bool{},

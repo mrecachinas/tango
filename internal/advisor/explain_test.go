@@ -23,24 +23,6 @@ func loadFixtures(t *testing.T, version string) bson.D {
 	return d
 }
 
-func TestDumpReports(t *testing.T) {
-	if os.Getenv("DUMP") == "" {
-		t.Skip()
-	}
-	for _, v := range []string{"7", "8"} {
-		for _, e := range loadFixtures(t, v) {
-			raw := e.Value.(bson.D)
-			p, err := ParseExplain(raw)
-			if err != nil {
-				t.Fatalf("%s/%s: %v", v, e.Key, err)
-			}
-			op, _ := OpFromCommand(getDoc(raw, "command"))
-			a := Assess(p, &op, nil)
-			t.Logf("==== mongo %s %s\n%s", v, e.Key, mjson.Join(a.Report("executionStats", op.ShapeText(), nil)))
-		}
-	}
-}
-
 var shopIndexes = []string{
 	`{v: 2, key: {_id: 1}, name: "_id_"}`,
 	`{v: 2, key: {status: 1}, name: "status_1"}`,

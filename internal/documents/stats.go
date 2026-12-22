@@ -160,7 +160,7 @@ func compactCmd(v interface{}, n int) string {
 	if v == nil {
 		return ""
 	}
-	return truncate(strings.ReplaceAll(mjson.Compact(v), "\n", " "), n)
+	return mjson.CompactN(v, n)
 }
 
 func renderStats(d statsData) {

@@ -5,9 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"os/exec"
+
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
-	"os/exec"
 
 	"github.com/mrecachinas/tango/internal/config"
 	"github.com/mrecachinas/tango/internal/mjson"
@@ -194,10 +195,9 @@ type AppState struct {
 	SelectedDocs map[int]bool
 
 	// Persisted state
-	LastDB          string
-	LastCollection  string
-	QueryHistory    []string
-	QueryHistoryIdx int // for arrow-up navigation, -1 = not browsing
+	LastDB         string
+	LastCollection string
+	QueryHistory   []string
 
 	// RBAC: Privileges is nil when the server doesn't enforce auth.
 	ReadOnly   bool
@@ -299,19 +299,6 @@ func ResetBrowse() {
 	s.QueryLimit = 0
 }
 
-func GetSelectedCollName() string {
-	return S.SelectedColl
-}
-
-// ListLabel formats an entry without terminal markup.
-func ListLabel(e ListEntry) string {
-	label := e.Name
-	if e.Info != "" {
-		label += " (" + e.Info + ")"
-	}
-	return label
-}
-
 // FormatSort renders a sort spec like "a ↑ b ↓".
 func FormatSort(sort bson.D) string {
 	parts := make([]string, 0, len(sort))
@@ -323,18 +310,6 @@ func FormatSort(sort bson.D) string {
 		parts = append(parts, e.Key+" "+arrow)
 	}
 	return strings.Join(parts, " ")
-}
-
-// TotalPages returns the page count, or -1 when the total is unknown.
-func TotalPages() int64 {
-	if !S.TotalKnown {
-		return -1
-	}
-	p := (S.TotalDocs + int64(PageSize) - 1) / int64(PageSize)
-	if p == 0 {
-		p = 1
-	}
-	return p
 }
 
 func FormatDocListTitle() string {

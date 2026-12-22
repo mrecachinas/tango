@@ -13,6 +13,10 @@ import (
 	"github.com/mrecachinas/tango/internal/theme"
 )
 
+func (m *Model) SetText(text string) {
+	m.SetTokens([]mjson.Token{{Kind: mjson.Text, Text: text}})
+}
+
 func key(code rune, text string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code, Text: text} }
 
 func dimensions(t *testing.T, view string, w, h int) {
@@ -168,8 +172,8 @@ func TestNavigationAndSearchReveal(t *testing.T) {
 	m.SetText("first\nsecond\nneedle\nfourth\nfifth\nNEEDLE\nlast")
 	m.SetSize(12, 2)
 	m.SetSearch("needle")
-	if m.Offset() != 1 {
-		t.Fatalf("first match not revealed: %d", m.Offset())
+	if m.offset != 1 {
+		t.Fatalf("first match not revealed: %d", m.offset)
 	}
 	m.Update(key('n', "n"))
 	if m.MatchInfo() != "2/2" || !strings.Contains(ansi.Strip(m.View()), "NEEDLE") {
@@ -222,7 +226,7 @@ func TestCacheAndTokenReplacement(t *testing.T) {
 		t.Fatal("height, search, or rendering unnecessarily rebuilt wrapped lines")
 	}
 	m.SetTokens([]mjson.Token{{Text: "error", Kind: mjson.Error}})
-	if m.LineCount() != 1 || m.Offset() != 0 || m.MatchInfo() != "no matches" {
+	if m.LineCount() != 1 || m.offset != 0 || m.MatchInfo() != "no matches" {
 		t.Fatal("token replacement retained old state")
 	}
 	if !strings.Contains(m.View(), theme.Current().JSONError.Render("error")) {

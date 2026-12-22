@@ -6,10 +6,32 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mrecachinas/tango/internal/theme"
 )
+
+func (m *Help) Dimensions() (int, int) { return m.width, m.height }
+
+func (m *Help) Offset() int { return m.offset }
+
+func (m *Confirm) Dimensions() (int, int) { return dialogSize(m.View()) }
+
+func (m *TypeConfirm) SetText(text string) {
+	m.input.SetValue(text)
+	m.input.CursorEnd()
+	m.invalid = false
+}
+
+func (m *TypeConfirm) Dimensions() (int, int) { return dialogSize(m.View()) }
+
+func dialogSize(view string) (int, int) {
+	if view == "" {
+		return 0, 0
+	}
+	return lipgloss.Size(view)
+}
 
 func key(code rune, text string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code, Text: text} }
 
@@ -56,7 +78,7 @@ func TestConfirmSemantics(t *testing.T) {
 		} else if event, ok := msg.(CancelledMsg); !ok || event.ID != "delete" {
 			t.Fatal(msg)
 		}
-		if m.Update(k) != nil || m.Handles(k) {
+		if m.Update(k) != nil {
 			t.Fatal("confirmation emitted more than once")
 		}
 	}
@@ -280,7 +302,7 @@ func TestHelpLongKeysAndGhostInput(t *testing.T) {
 	if strings.Contains(ansi.Strip(m.lines[0]), "Indexes") {
 		t.Fatal("narrow help must use one scrollable column")
 	}
-	base := fit("base", 150, 38)
+	base := theme.FitBox("base", 150, 38)
 	placed := strings.Split(ansi.Strip(Place(base, m.View(), 150, 38)), "\n")
 	if strings.Contains(placed[0], "╭") || strings.Contains(placed[1], "╭") {
 		t.Fatal("help collided with the screen's top border")

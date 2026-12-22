@@ -223,8 +223,8 @@ func setup(t *testing.T) *env {
 	state.S = &state.AppState{
 		Client: client, GlobalCfg: cfg, HostLabel: label,
 		QueryTimeout: 10 * time.Second, RefreshInterval: 500 * time.Millisecond,
-		SelectedDocs: map[int]bool{}, QueryHistoryIdx: -1,
-		Privileges: privs, ReadOnly: !privs.AnyWrite(), NoKeyset: map[state.Namespace]bool{},
+		SelectedDocs: map[int]bool{},
+		Privileges:   privs, ReadOnly: !privs.AnyWrite(), NoKeyset: map[state.Namespace]bool{},
 	}
 	state.SetSender(nil)
 	e.model = tui.New()

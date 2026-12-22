@@ -19,19 +19,6 @@ type FooterState struct {
 	Hints            []Hint
 	Flash, FlashKind string
 	Loading, Spinner string
-	Override         string
-}
-
-// DefaultHints returns a fresh list; nil FooterState.Hints selects this default,
-// while a non-nil empty list explicitly suppresses hints.
-func DefaultHints() []Hint {
-	return []Hint{
-		{Key: "enter", Desc: "open"},
-		{Key: "space", Desc: "select"},
-		{Key: "/", Desc: "query"},
-		{Key: ":", Desc: "cmd"},
-		{Key: "?", Desc: "help"},
-	}
 }
 
 // NewSpinner is ready for the root to embed, Tick and Update normally.
@@ -40,13 +27,13 @@ func NewSpinner() spinner.Model {
 }
 
 // Footer returns one line of exactly width cells. A flash takes precedence
-// over loading, both take precedence over hints, and Override replaces both.
+// over loading, and both take precedence over hints.
 func Footer(f FooterState, width int) string {
 	if width <= 0 {
 		return ""
 	}
 	t := theme.Current()
-	mode := strings.ToUpper(strings.TrimSpace(plain(f.Mode)))
+	mode := strings.ToUpper(strings.TrimSpace(theme.PlainLine(f.Mode)))
 	if mode == "" {
 		mode = "NORMAL"
 	}
@@ -62,11 +49,8 @@ func Footer(f FooterState, width int) string {
 		}
 	}
 	pill := pillStyle.Render(mode)
-	if f.Override != "" {
-		return fitWidth(pill+" "+oneLine(f.Override), width)
-	}
 	if ansi.StringWidth(pill) >= width {
-		return fitWidth(pill, width)
+		return theme.FitWidth(pill, width)
 	}
 	right := ""
 	switch {
@@ -79,22 +63,18 @@ func Footer(f FooterState, width int) string {
 		if kind == "" {
 			kind = Info
 		}
-		right = kindStyle(kind).Render(glyph + plain(f.Flash))
+		right = kindStyle(kind).Render(glyph + theme.PlainLine(f.Flash))
 	case f.Loading != "":
-		frame := plain(f.Spinner)
+		frame := theme.PlainLine(f.Spinner)
 		if frame == "" {
 			frame = spinner.MiniDot.Frames[0]
 		}
-		right = t.Muted.Render(frame + " " + plain(f.Loading))
+		right = t.Muted.Render(frame + " " + theme.PlainLine(f.Loading))
 	}
 	right = ansi.Truncate(right, width-ansi.StringWidth(pill)-1, "…")
-	hints := f.Hints
-	if hints == nil {
-		hints = DefaultHints()
-	}
 	left := pill
-	for _, hint := range hints {
-		part := t.Key.Render(plain(hint.Key)) + " " + t.KeyDesc.Render(plain(hint.Desc))
+	for _, hint := range f.Hints {
+		part := t.Key.Render(theme.PlainLine(hint.Key)) + " " + t.KeyDesc.Render(theme.PlainLine(hint.Desc))
 		sep := " "
 		if left != pill {
 			sep = t.Faint.Render(" · ")

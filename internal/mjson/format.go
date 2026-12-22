@@ -62,6 +62,15 @@ func Pretty(v interface{}) string { return Join(Tokens(v, true)) }
 // Compact prints v as single-line shell-style JSON.
 func Compact(v interface{}) string { return Join(Tokens(v, false)) }
 
+// CompactN is Compact cut to n characters, unless n is 0.
+func CompactN(v interface{}, n int) string {
+	s := Compact(v)
+	if r := []rune(s); n > 0 && len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
 // Join concatenates token text.
 func Join(toks []Token) string {
 	var b strings.Builder
@@ -148,9 +157,9 @@ func (p *printer) value(v interface{}, depth int) {
 	case primitive.D:
 		p.doc(x, depth)
 	case primitive.M:
-		p.doc(mapToD(x), depth)
+		p.doc(MapToD(x), depth)
 	case map[string]interface{}:
-		p.doc(mapToD(x), depth)
+		p.doc(MapToD(x), depth)
 	case bson.Raw:
 		var d bson.D
 		if err := bson.Unmarshal(x, &d); err != nil {
@@ -268,7 +277,8 @@ func extJSON(v interface{}) string {
 	return strings.TrimSuffix(strings.TrimPrefix(s, `{"v":`), "}")
 }
 
-func mapToD(m map[string]interface{}) bson.D {
+// MapToD converts a map to a document with sorted keys.
+func MapToD(m map[string]interface{}) bson.D {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

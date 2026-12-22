@@ -84,7 +84,6 @@ func New() *Model {
 		spinner: chrome.NewSpinner(), width: 80, height: 24, Exec: tea.ExecProcess,
 		cachedSidebar: map[string]bool{},
 	}
-	m.prompt.SetCandidateStrip(false)
 	m.sync()
 	m.resize()
 	return m

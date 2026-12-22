@@ -21,7 +21,6 @@ func ToggleSelection(idx int) {
 	} else {
 		s.SelectedDocs[idx] = true
 	}
-	RefreshDocListSelection()
 }
 
 // SelectAll selects every loaded document.
@@ -33,11 +32,6 @@ func SelectAll() {
 	for i := range s.CurrentDocs {
 		s.SelectedDocs[i] = true
 	}
-	RefreshDocListSelection()
-}
-
-func RefreshDocListSelection() {
-	// The root syncs selection after every message without rebuilding rows.
 }
 
 func ClearSelection() {

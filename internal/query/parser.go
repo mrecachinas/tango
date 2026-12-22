@@ -158,8 +158,3 @@ func matchParen(s string, open int) (int, error) {
 	}
 	return -1, fmt.Errorf("missing closing parenthesis")
 }
-
-// parseFilter parses a filter in shell syntax or Extended JSON.
-func parseFilter(s string) (bson.D, error) {
-	return mjson.ParseDoc(s)
-}

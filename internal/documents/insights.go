@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,7 +78,7 @@ func fetchInsights(ctx context.Context, client *mongo.Client, db string) advisor
 	names, err := database.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}},
 		options.ListCollections().SetAuthorizedCollections(true))
 	in.CollectionsErr = err
-	names = slicesFilter(names, func(n string) bool { return !strings.HasPrefix(n, "system.") })
+	names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, "system.") })
 	names = capCollections(names, db, in.Profile, insightsMaxColls)
 	in.Collections = make([]advisor.CollectionInfo, len(names))
 	forEachLimit(len(names), listConcurrency, func(i int) {
@@ -170,16 +171,6 @@ func readAll(ctx context.Context, out *[]bson.D, open func(context.Context) (*mo
 		return err
 	}
 	return cur.All(ctx, out)
-}
-
-func slicesFilter(in []string, keep func(string) bool) []string {
-	out := in[:0]
-	for _, v := range in {
-		if keep(v) {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 var severityLine = map[advisor.Severity]struct{ mark, tone string }{

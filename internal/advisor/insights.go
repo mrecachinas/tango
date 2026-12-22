@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
+
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 // CollectionInfo is what Analyze needs to know about one collection.
@@ -52,11 +54,6 @@ type ShapeStat struct {
 	PlanSummary string
 	Last        time.Time
 	CollScan    bool
-	// Missing is a suggested index when no existing index fits; Fits names an
-	// existing index that serves the shape although the profiled plan didn't
-	// use it well.
-	Missing *Suggestion
-	Fits    string
 }
 
 // AvgMs is the mean time per execution.
@@ -102,13 +99,12 @@ func (s ShapeStat) ratioMeaningful() bool {
 
 // HotColl is one collection's load from top and the profiler.
 type HotColl struct {
-	NS              string
-	Ops             int64
-	TimeMs          float64
-	Reads, Writes   int64
-	ReadMs, WriteMs float64
-	ProfiledMs      float64
-	ProfiledOps     int64
+	NS            string
+	Ops           int64
+	TimeMs        float64
+	Reads, Writes int64
+	ProfiledMs    float64
+	ProfiledOps   int64
 }
 
 // IndexUsage is one index with its usage counters.
@@ -156,7 +152,7 @@ type Insights struct {
 	ProfileLevel    int
 	SlowMs          int64
 	ProfileEntries  int
-	Oldest, Newest  time.Time
+	Oldest          time.Time   // earliest profiler entry
 	Shapes          []ShapeStat // ranked by total time; the first ones have IDs
 	Recommendations []Recommendation
 	Hot             []HotColl
@@ -239,9 +235,6 @@ func aggregateShapes(in InsightsInput, out *Insights) []ShapeStat {
 			continue
 		}
 		if t, ok := timeOf(get(e, "ts")); ok {
-			if out.Newest.IsZero() || t.After(out.Newest) {
-				out.Newest = t
-			}
 			if out.Oldest.IsZero() || t.Before(out.Oldest) {
 				out.Oldest = t
 			}
@@ -356,10 +349,6 @@ func shapeRecs(shapes []ShapeStat, indexes map[string][]Index) []Recommendation 
 				fits = append(fits, satisfied)
 				continue
 			}
-			if st.Missing == nil {
-				sc := s
-				st.Missing = &sc
-			}
 			key := st.Op.Coll + " " + KeysString(s.Keys())
 			if j, ok := missing[key]; ok {
 				recs[j].Refs = append(recs[j].Refs, st.ID)
@@ -435,7 +424,7 @@ func shapeRecs(shapes []ShapeStat, indexes map[string][]Index) []Recommendation 
 const SlowShapeMs = 1000
 
 func usesJavaScript(op Op) string {
-	text := compact(op.Filter, 0) + compact(op.Pipeline, 0)
+	text := mjson.Compact(op.Filter) + mjson.Compact(op.Pipeline)
 	for _, js := range []string{"$where", "$function", "$accumulator"} {
 		if strings.Contains(text, `"`+js+`"`) {
 			return js
@@ -447,7 +436,6 @@ func usesJavaScript(op Op) string {
 func unindexableRec(st *ShapeStat, fits []string, why string) []Recommendation {
 	switch {
 	case len(fits) > 0:
-		st.Fits = fits[0]
 		return []Recommendation{{
 			Severity: Info,
 			Title:    fmt.Sprintf("%s ran with %s although %s fits", st.ID, orDash(st.PlanSummary), fits[0]),
@@ -609,13 +597,9 @@ func hotCollections(in InsightsInput, shapes []ShapeStat) []HotColl {
 		h.TimeMs = t / 1000
 		for _, k := range []string{"queries", "getmore", "commands"} {
 			h.Reads += getInt(d, k+".count")
-			t, _ := getNum(d, k+".time")
-			h.ReadMs += t / 1000
 		}
 		for _, k := range []string{"insert", "update", "remove"} {
 			h.Writes += getInt(d, k+".count")
-			t, _ := getNum(d, k+".time")
-			h.WriteMs += t / 1000
 		}
 	}
 	for _, st := range shapes {

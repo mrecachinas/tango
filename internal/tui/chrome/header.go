@@ -23,50 +23,39 @@ func HeaderHeight(expanded bool) int {
 }
 
 // Header returns exactly HeaderHeight(expanded) lines of width cells.
-// READ-ONLY and replica-health badges are inferred from the snapshot; badges
-// adds root-owned state such as LIVE. Identical badge text is not repeated.
-func Header(snap metrics.Snapshot, badges []Badge, width int, expanded bool) string {
-	line := compactHeader(snap, headerBadges(snap, badges), width, expanded)
+func Header(snap metrics.Snapshot, width int, expanded bool) string {
+	line := compactHeader(snap, headerBadges(snap), width, expanded)
 	if !expanded {
 		return line
 	}
 	return line + "\n" + expandedHeader(snap, width)
 }
 
-func headerBadges(snap metrics.Snapshot, badges []Badge) []Badge {
-	var out []Badge
+// headerBadges returns styled safety and replica-health badges, most important first.
+func headerBadges(snap metrics.Snapshot) []string {
+	t := theme.Current()
+	var out []string
 	if snap.ReadOnly {
-		out = append(out, Badge{Text: "READ-ONLY", Kind: Warn})
+		out = append(out, t.Warn.Render("READ-ONLY"))
 	}
-	out = append(out, badges...)
 	if rs := snap.ReplicaSet; rs != nil && rs.Members > 0 {
-		kind := OK
+		style := t.OK
 		if !snap.Connected || snap.Err != nil || rs.Healthy < rs.Members {
-			kind = Err
+			style = t.Err
 		}
-		out = append(out, Badge{Text: fmt.Sprintf("rs %d/%d", rs.Healthy, rs.Members), Kind: kind})
+		out = append(out, style.Render(fmt.Sprintf("rs %d/%d", rs.Healthy, rs.Members)))
 	}
-	seen := make(map[string]bool)
-	unique := out[:0]
-	for _, badge := range out {
-		badge.Text = strings.TrimSpace(plain(badge.Text))
-		if badge.Text != "" && !seen[badge.Text] {
-			seen[badge.Text] = true
-			unique = append(unique, badge)
-		}
-	}
-	return unique
+	return out
 }
 
-func compactHeader(snap metrics.Snapshot, badges []Badge, width int, expanded bool) string {
+func compactHeader(snap metrics.Snapshot, badges []string, width int, expanded bool) string {
 	if width <= 0 {
 		return ""
 	}
 	t := theme.Current()
 	var badgeParts []string
 	// Keep a readable connection identity even when safety badges are present.
-	for _, badge := range badges {
-		part := kindStyle(badge.Kind).Render(badge.Text)
+	for _, part := range badges {
 		candidate := strings.Join(append(badgeParts, part), "  ")
 		if ansi.StringWidth(candidate)+2+min(8, width) > width {
 			break
@@ -78,7 +67,7 @@ func compactHeader(snap metrics.Snapshot, badges []Badge, width int, expanded bo
 	if right != "" {
 		room -= ansi.StringWidth(right) + 2
 	}
-	host := strings.TrimSpace(plain(snap.HostLabel))
+	host := strings.TrimSpace(theme.PlainLine(snap.HostLabel))
 	if host == "" {
 		host = "connecting…"
 	}
@@ -88,7 +77,7 @@ func compactHeader(snap metrics.Snapshot, badges []Badge, width int, expanded bo
 		dot = t.Err.Render("●")
 		reason := "connecting"
 		if snap.Err != nil {
-			reason = plain(snap.Err.Error())
+			reason = theme.PlainLine(snap.Err.Error())
 		}
 		status := t.Err.Render("disconnected") + " " + t.Muted.Render("("+reason+")")
 		// Keep the error status before its lower-priority host and reason when
@@ -101,7 +90,7 @@ func compactHeader(snap metrics.Snapshot, badges []Badge, width int, expanded bo
 		return sides(left, right, width)
 	}
 	identity := dot + " " + t.Text.Render(host)
-	version := plain(snap.Version)
+	version := theme.PlainLine(snap.Version)
 	if version == "" {
 		version = "?"
 	}
@@ -192,7 +181,7 @@ func expandedHeader(snap metrics.Snapshot, width int) string {
 		for col := 0; col < cols; col++ {
 			parts = append(parts, metricCell(cells[row*cols+col], cellWidth, valueWidths[col]))
 		}
-		rows[row] = fitWidth(strings.Join(parts, "  "), width)
+		rows[row] = theme.FitWidth(strings.Join(parts, "  "), width)
 	}
 	return strings.Join(rows, "\n")
 }
@@ -209,20 +198,20 @@ func compactCount(n int) string {
 
 func metricCell(m metric, width, valueWidth int) string {
 	t := theme.Current()
-	label := t.Muted.Render(fitWidth(m.label, 7))
+	label := t.Muted.Render(theme.FitWidth(m.label, 7))
 	value := t.Text.Render(m.value)
 	if m.gauge {
 		value = gaugeStyle(m.percent).Render(m.value)
 	}
 	valueWidth = min(valueWidth, max(0, width-8))
-	value = fitWidth(value, valueWidth)
+	value = theme.FitWidth(value, valueWidth)
 	vizWidth := min(miniSparkWidth, max(0, width-8-valueWidth-1))
 	if vizWidth == 0 {
-		return fitWidth(label+" "+value, width)
+		return theme.FitWidth(label+" "+value, width)
 	}
 	viz := Sparkline(m.history, vizWidth)
 	if m.gauge {
 		viz = Gauge(m.percent, vizWidth)
 	}
-	return fitWidth(label+" "+value+" "+viz, width)
+	return theme.FitWidth(label+" "+value+" "+viz, width)
 }

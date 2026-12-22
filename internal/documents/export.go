@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
+	"github.com/mrecachinas/tango/internal/mjson"
 	"github.com/mrecachinas/tango/internal/state"
 )
 
@@ -327,7 +327,7 @@ func flattenDoc(prefix string, doc bson.D) ([]string, map[string]string) {
 				}
 			case bson.M:
 				if len(v) > 0 {
-					walk(key+".", mapToSortedD(v))
+					walk(key+".", mjson.MapToD(v))
 					continue
 				}
 			}
@@ -337,19 +337,6 @@ func flattenDoc(prefix string, doc bson.D) ([]string, map[string]string) {
 	}
 	walk(prefix, doc)
 	return keys, vals
-}
-
-func mapToSortedD(m bson.M) bson.D {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	d := make(bson.D, 0, len(m))
-	for _, k := range keys {
-		d = append(d, bson.E{Key: k, Value: m[k]})
-	}
-	return d
 }
 
 func csvValue(v interface{}) string {

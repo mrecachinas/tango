@@ -124,7 +124,7 @@ func TestCellSemanticStylesAndCursorBackground(t *testing.T) {
 	} {
 		c := formatCell(test.value, true, false)
 		for _, cursor := range []bool{false, true} {
-			expected := tokenStyle(th, test.style)
+			expected := th.Token(test.style)
 			if cursor {
 				expected = expected.Inherit(th.CursorRow)
 			}

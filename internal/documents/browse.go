@@ -19,7 +19,6 @@ import (
 const (
 	listConcurrency = 8
 	perItemTimeout  = 5 * time.Second
-	maxListItemLen  = 1000
 
 	// liveCountInterval spaces out recounts of a filtered query in live mode;
 	// each one can scan the whole collection.
@@ -549,15 +548,6 @@ func findAll(ctx context.Context, coll *mongo.Collection, filter bson.D, opts *o
 		return nil, err
 	}
 	return docs, nil
-}
-
-// docListItem renders a document as a single truncated plain-text row.
-func docListItem(d bson.D) string {
-	text := mjson.Compact(d)
-	if r := []rune(text); len(r) > maxListItemLen {
-		text = string(r[:maxListItemLen]) + "…"
-	}
-	return text
 }
 
 func idKey(d bson.D) (string, bool) {

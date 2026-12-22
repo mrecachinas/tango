@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 
@@ -73,10 +72,6 @@ func (m *Model) SetTokens(tokens []mjson.Token) {
 	m.offset = 0
 	m.wrap()
 	m.find()
-}
-
-func (m *Model) SetText(text string) {
-	m.SetTokens([]mjson.Token{{Kind: mjson.Text, Text: text}})
 }
 
 func (m *Model) SetSearch(term string) {
@@ -173,7 +168,6 @@ func (m *Model) ScrollPercent() float64 {
 }
 
 func (m *Model) LineCount() int { return len(m.lines) }
-func (m *Model) Offset() int    { return m.offset }
 
 // Handles distinguishes a consumed navigation key from an unhandled nil command.
 func (m *Model) Handles(key tea.KeyPressMsg) bool {
@@ -307,7 +301,7 @@ func (m *Model) renderLine(l line, t *theme.Theme) string {
 		if run.Len() == 0 {
 			return
 		}
-		style := tokenStyle(t, kind)
+		style := t.Token(kind)
 		if id >= 0 {
 			style = t.MatchHL
 			if id == m.current {
@@ -340,41 +334,6 @@ func (m *Model) renderLine(l line, t *theme.Theme) string {
 	}
 	flush()
 	return out.String()
-}
-
-func tokenStyle(t *theme.Theme, kind mjson.Kind) lipgloss.Style {
-	switch kind {
-	case mjson.Punct:
-		return t.JSONPunct
-	case mjson.Key:
-		return t.JSONKey
-	case mjson.String:
-		return t.JSONString
-	case mjson.Number:
-		return t.JSONNumber
-	case mjson.Bool:
-		return t.JSONBool
-	case mjson.Null:
-		return t.JSONNull
-	case mjson.Helper:
-		return t.JSONHelper
-	case mjson.Error:
-		return t.JSONError
-	case mjson.Heading:
-		return t.AccentBold
-	case mjson.Muted:
-		return t.Muted
-	case mjson.Good:
-		return t.OK
-	case mjson.Warn:
-		return t.Warn
-	case mjson.Bad:
-		return t.Err
-	case mjson.Accent:
-		return t.Accent
-	default:
-		return t.Text
-	}
 }
 
 // displayText prevents plain message/error text from injecting terminal controls.
