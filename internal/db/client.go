@@ -19,41 +19,44 @@ import (
 )
 
 // ClientOptions builds driver options from cfg. A URI, when set, takes
-// precedence over host/port/db; explicit user/password/auth source are
-// applied on top of whatever the URI specifies.
+// precedence over host/port/db; an explicit user/password replaces the URI's.
 func ClientOptions(cfg config.Config) (*options.ClientOptions, string) {
-	opts := options.Client().SetAppName("tango")
-	var label string
-	if cfg.URI != "" {
-		opts.ApplyURI(cfg.URI)
-		label = redactedHosts(cfg.URI)
-	} else {
-		hostPort := net.JoinHostPort(cfg.MongoURL, strconv.Itoa(cfg.MongoPort))
-		uri := "mongodb://" + hostPort
+	uri, label := cfg.URI, redactedHosts(cfg.URI)
+	if uri == "" {
+		label = net.JoinHostPort(cfg.MongoURL, strconv.Itoa(cfg.MongoPort))
+		uri = "mongodb://" + label
 		if cfg.MongoDB != "" {
 			uri += "/" + url.PathEscape(cfg.MongoDB)
 		}
-		opts.ApplyURI(uri)
-		label = hostPort
 	}
-	if cfg.MongoUser != "" || cfg.AuthSource != "" {
-		var cred options.Credential
-		if opts.Auth != nil {
-			cred = *opts.Auth
-		}
-		if cfg.MongoUser != "" {
-			cred.Username = cfg.MongoUser
-			cred.Password = cfg.MongoPassword
-			cred.PasswordSet = cfg.MongoPassword != ""
-		}
-		if cfg.AuthSource != "" {
-			cred.AuthSource = cfg.AuthSource
-		}
-		if cred.Username != "" || cred.AuthMechanism != "" {
-			opts.SetAuth(cred)
-		}
+	if cfg.MongoUser != "" {
+		uri = withCredentials(uri, cfg.MongoUser, cfg.MongoPassword)
+	}
+	opts := options.Client().SetAppName("tango").ApplyURI(uri)
+	if cfg.AuthSource != "" && opts.Auth != nil {
+		opts.Auth.AuthSource = cfg.AuthSource
 	}
 	return opts, label
+}
+
+// withCredentials puts user and password into uri before the driver parses
+// it, so the driver picks the auth source by its usual rules: the authSource
+// option (from the URI or the SRV record), then the URI's database, then admin.
+func withCredentials(uri, user, password string) string {
+	scheme, rest, ok := strings.Cut(uri, "://")
+	if !ok {
+		return uri // not a connection string; the driver reports why
+	}
+	info := url.User(user)
+	if password != "" {
+		info = url.UserPassword(user, password)
+	}
+	hosts, tail := rest, ""
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		hosts, tail = rest[:i], rest[i:]
+	}
+	hosts = hosts[strings.LastIndex(hosts, "@")+1:]
+	return scheme + "://" + info.String() + "@" + hosts + tail
 }
 
 // redactedHosts returns the host part of a connection string without credentials.

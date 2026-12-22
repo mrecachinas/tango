@@ -201,17 +201,19 @@ func loadCollectionCounts(dbName string, names []string, epoch uint64) {
 	}()
 }
 
-// RestoreSession selects db and then coll, if they still exist.
-func RestoreSession(db, coll string) {
+// RestoreSession selects db and then coll, if they still exist. It reports
+// whether db was found.
+func RestoreSession(db, coll string) bool {
 	s := state.S
 	if db == "" || !hasEntry(s.AllDBItems, db) {
-		return
+		return false
 	}
 	SelectDatabase(db, func() {
 		if coll != "" && hasEntry(s.AllCollItems, coll) {
 			SelectCollection(coll)
 		}
 	})
+	return true
 }
 
 func SelectCollection(collName string) {

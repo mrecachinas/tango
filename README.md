@@ -49,8 +49,12 @@ TANGO_MONGO_PASSWORD=secret tango -u admin       # password via env var
 ```
 
 Settings resolve as flag > environment (`TANGO_MONGO_URI`, `TANGO_MONGO_PASSWORD`) > profile.
+`--mongo-host` or `--mongo-port` therefore overrides a URI from the environment or a profile.
 Profiles accept `uri`, `mongo_url`, `mongo_port`, `mongo_user`, `mongo_password`, `mongo_db`,
 `auth_source` and `refresh_rate` (seconds between metrics refreshes; also `--refresh-rate`).
+
+`-d`/`mongo_db` is the database opened at startup. Credentials are checked against `--auth-source`,
+else the URI's `authSource`, else the URI's database (or `-d` when there is no URI), else `admin`.
 
 ### Theming
 
