@@ -147,6 +147,27 @@ func TestHeaderDisconnected(t *testing.T) {
 	}
 }
 
+func TestHeaderWithoutServerStatusPrivilege(t *testing.T) {
+	s := metrics.Snapshot{HostLabel: "db:27017", Version: "7.0.31", Connected: true, PingMS: .4,
+		StatsErr: errors.New("(Unauthorized) not authorized\non admin")}
+	got := Header(s, 100, false)
+	want := "● db:27017 · v7.0.31   ping 0.4ms  server stats unavailable"
+	if plain := strings.TrimRight(ansi.Strip(got), " "); plain != want {
+		t.Errorf("header = %q, want %q", plain, want)
+	}
+	if !strings.Contains(got, theme.Current().OK.Render("●")) {
+		t.Error("connected server not marked OK")
+	}
+	expanded := ansi.Strip(Header(s, 100, true))
+	if !strings.Contains(expanded, "not authorized on admin") || !strings.Contains(expanded, "clusterMonitor") || strings.Contains(expanded, "queue") {
+		t.Errorf("expanded header:\n%s", expanded)
+	}
+	for width := range 120 {
+		assertSize(t, Header(s, width, false), width, 1)
+		assertSize(t, Header(s, width, true), width, 4)
+	}
+}
+
 func TestExpandedGrid(t *testing.T) {
 	got := Header(snapshot(), 120, true)
 	lines := strings.Split(got, "\n")

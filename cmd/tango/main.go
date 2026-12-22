@@ -46,7 +46,7 @@ func main() {
 	flag.Parse()
 
 	if showVersion {
-		fmt.Printf("tango %s (%s)\n", version.Version, version.Commit)
+		fmt.Println("tango", version.String())
 		os.Exit(0)
 	}
 

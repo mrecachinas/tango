@@ -95,6 +95,15 @@ func compactHeader(snap metrics.Snapshot, badges []string, width int, expanded b
 		version = "?"
 	}
 	identity += t.Faint.Render(" · ") + t.Muted.Render("v") + t.Text.Render(version)
+	if snap.StatsErr != nil {
+		// Uptime and the counters would all read zero.
+		left := identity + "   " + t.Muted.Render("ping ") + t.Text.Render(fmt.Sprintf("%.1fms", snap.PingMS)) +
+			"  " + t.Muted.Render("server stats unavailable")
+		if ansi.StringWidth(left) > room {
+			left = ansi.Truncate(identity, room, "…")
+		}
+		return sides(left, right, width)
+	}
 	uptime := t.Faint.Render(" · ") + t.Muted.Render("up ") + t.Text.Render(duration(snap.Uptime))
 	ops := t.Muted.Render("ops ") + t.Text.Render(fmt.Sprintf("%.0f/s", snap.OpsPerSec))
 	spark := " " + Sparkline(snap.History.Ops, miniSparkWidth)
@@ -154,6 +163,11 @@ type metric struct {
 }
 
 func expandedHeader(snap metrics.Snapshot, width int) string {
+	if snap.StatsErr != nil {
+		t := theme.Current()
+		return theme.FitBox(t.Muted.Render("The server refused serverStatus: "+theme.PlainLine(snap.StatsErr.Error()))+"\n"+
+			t.Faint.Render("Grant the clusterMonitor role to see server metrics."), width, 3)
+	}
 	h := snap.History
 	cells := []metric{
 		{label: "ops", value: fmt.Sprintf("%.0f/s", snap.OpsPerSec), history: h.Ops},
