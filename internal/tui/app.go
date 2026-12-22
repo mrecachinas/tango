@@ -38,12 +38,14 @@ type Model struct {
 	typeConfirm                                       *overlay.TypeConfirm
 	confirmation                                      *state.Confirmation
 	spinner                                           spinner.Model
+	spinning                                          bool
 	snapshot                                          metrics.Snapshot
 	overlay                                           string
 	width, height, bodyHeight, sidebarWidth           int
 	expandedHeader                                    bool
 	sidebarOverride                                   *bool
 	docsRev, detailRev, listRev, statsRev, sidebarRev uint64
+	jsonRev                                           uint64 // DetailRevision last laid out as JSON
 	insightsRev                                       uint64
 	pathDB, pathColl                                  string
 	selectedDB, selectedColl                          string
@@ -88,7 +90,7 @@ func New() *Model {
 	return m
 }
 
-func (m *Model) Init() tea.Cmd { return m.spinner.Tick }
+func (m *Model) Init() tea.Cmd { return nil }
 
 // SetSnapshot is called by the metrics sink through state.Post.
 func (m *Model) SetSnapshot(snapshot metrics.Snapshot) { m.snapshot = snapshot }
@@ -109,7 +111,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		cmd = m.key(msg)
 	case spinner.TickMsg:
-		m.spinner, cmd = m.spinner.Update(msg)
+		// Every tick redraws the screen, so let the spinner stop when idle;
+		// sync starts it again.
+		if _, _, loading := state.Status(); loading == "" {
+			m.spinning = false
+		} else {
+			m.spinner, cmd = m.spinner.Update(msg)
+		}
 	case metrics.Snapshot:
 		m.SetSnapshot(msg)
 	case sidebarSelectDB:
@@ -250,9 +258,12 @@ func (m *Model) sync() tea.Cmd {
 		m.table.SetEmptyText("No documents")
 	}
 	if !m.initialized || m.detailRev != s.DetailRevision {
-		m.json.SetTokens(s.DetailTokens)
 		m.tree.SetDoc(s.ExpandedDoc)
 		m.detailRev = s.DetailRevision
+	}
+	if s.View == "detail" && m.jsonRev != s.DetailRevision {
+		m.json.SetTokens(s.DetailTokens)
+		m.jsonRev = s.DetailRevision
 	}
 	m.json.SetSearch(s.DocSearchTerm)
 	if !m.initialized || m.listRev != s.ListRevision {
@@ -296,6 +307,10 @@ func (m *Model) sync() tea.Cmd {
 	m.resize()
 	if s.Quit {
 		return tea.Quit
+	}
+	if _, _, loading := state.Status(); loading != "" && !m.spinning {
+		m.spinning = true
+		cmd = tea.Batch(cmd, m.spinner.Tick)
 	}
 	return cmd
 }

@@ -30,7 +30,7 @@ func setBrowseQuery(filter, projection, sort bson.D, skip, limit int64) {
 	s.CurrentPage = 0
 	s.PageStarts = nil
 	s.SnapshotID = nil
-	s.CountDirty = true
+	s.CountDirty, s.TotalKnown = true, false
 	documents.LoadDocuments()
 }
 

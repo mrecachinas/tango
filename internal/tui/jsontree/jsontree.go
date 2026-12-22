@@ -20,6 +20,10 @@ import (
 	"github.com/mrecachinas/tango/internal/theme"
 )
 
+// maxRowText is how many characters of a value a row keeps, more than any
+// terminal is wide. The JSON view shows values in full.
+const maxRowText = 1000
+
 type KeyMap struct {
 	Up, Down, First, Last, HalfUp, HalfDown, PageUp, PageDown key.Binding
 	Toggle, Expand, Collapse, ExpandAll, CollapseAll          key.Binding
@@ -191,6 +195,9 @@ func buildNode(name, path string, value interface{}, parent *node) *node {
 	}
 	if !n.container {
 		n.tokens = mjson.Tokens(value, false)
+		for i := range n.tokens {
+			n.tokens[i].Text = cleanLine(theme.Clip(n.tokens[i].Text, maxRowText))
+		}
 	}
 	return n
 }
@@ -345,7 +352,7 @@ func (m *Model) renderRow(row row, selected bool) string {
 			case mjson.Error:
 				style = t.JSONError
 			}
-			b.WriteString(styled(style, cleanLine(token.Text)))
+			b.WriteString(styled(style, token.Text))
 		}
 	}
 	line := fitWidth(b.String(), m.width)

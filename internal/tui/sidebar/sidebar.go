@@ -68,6 +68,7 @@ type Model struct {
 	filter                        string
 	filtering                     bool
 	focused                       bool
+	stale                         bool // rows need rebuilding; see refresh
 }
 
 func New() *Model {
@@ -79,32 +80,43 @@ func New() *Model {
 
 func (m *Model) SetSize(w, h int) {
 	m.width, m.height = max(0, w), max(0, h)
+	m.refresh()
 	m.ensureVisible()
+}
+
+// refresh rebuilds the rows if the tree changed. Setters only mark them stale,
+// so updating many databases at once costs a single rebuild.
+func (m *Model) refresh() {
+	if m.stale {
+		m.stale = false
+		m.rebuild()
+	}
 }
 
 func (m *Model) SetDatabases(entries []Entry) {
 	m.databases = append([]Entry(nil), entries...)
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetCollections(db string, entries []Entry) {
 	m.collections[db] = append([]Entry(nil), entries...)
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetLoading(db string, loading bool) {
 	m.loading[db] = loading
-	m.rebuild()
+	m.stale = true
 }
 
 func (m *Model) SetActive(db, coll string) { m.activeDB, m.activeColl = db, coll }
 func (m *Model) SetFocused(focused bool)   { m.focused = focused }
-func (m *Model) Expand(db string)          { m.expanded[db] = true; m.rebuild() }
-func (m *Model) Collapse(db string)        { m.expanded[db] = false; m.rebuild() }
+func (m *Model) Expand(db string)          { m.expanded[db], m.stale = true, true }
+func (m *Model) Collapse(db string)        { m.expanded[db], m.stale = false, true }
 func (m *Model) Filtering() bool           { return m.filtering }
 func (m *Model) FilterText() string        { return m.filter }
 
 func (m *Model) Selected() (db, coll string) {
+	m.refresh()
 	if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].Loading {
 		r := m.rows[m.cursor]
 		return r.DB, r.Coll
@@ -114,6 +126,7 @@ func (m *Model) Selected() (db, coll string) {
 
 // Rows returns a snapshot, so tests and callers cannot mutate component state.
 func (m *Model) Rows() []Row {
+	m.refresh()
 	rows := append([]Row(nil), m.rows...)
 	for i := range rows {
 		rows[i].MatchedIndexes = append([]int(nil), rows[i].MatchedIndexes...)
@@ -127,6 +140,7 @@ func (m *Model) SelectPath(db, coll string) {
 	if coll != "" {
 		m.Expand(db)
 	}
+	m.refresh()
 	for i, row := range m.rows {
 		if row.DB == db && row.Coll == coll && !row.Loading {
 			m.cursor = i
@@ -151,6 +165,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	if !ok {
 		return nil
 	}
+	m.refresh()
 	keys := m.Keys
 	switch {
 	case key.Matches(k, keys.Back):
@@ -346,6 +361,7 @@ func (m *Model) View() string {
 	if m.height <= 0 {
 		return ""
 	}
+	m.refresh()
 	t := theme.Current()
 	lines := make([]string, m.height)
 	body := m.bodyHeight()

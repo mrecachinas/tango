@@ -48,6 +48,16 @@ func TestCurrentPageFind_SnapshotSkip(t *testing.T) {
 	}
 }
 
+func TestCurrentPageFind_UnsortedHasNoSnapshotCap(t *testing.T) {
+	got := pageFindJSON(t, &state.AppState{
+		CurrentDB: "d", CurrentColl: "c", CurrentPage: 1, SnapshotID: int32(9), CurrentFilter: bson.D{{Key: "i", Value: int32(7)}},
+	})
+	want := `{"find":"c","filter":{"i":7},"skip":` + strconv.Itoa(state.PageSize) + `,"limit":` + strconv.Itoa(state.PageSize) + `}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 func TestCurrentPageFind_LiveSort(t *testing.T) {
 	got := pageFindJSON(t, &state.AppState{
 		CurrentDB: "d", CurrentColl: "c", LiveMode: true, SnapshotID: int32(9),

@@ -526,3 +526,38 @@ func benchmarkDocs() []bson.D {
 	}
 	return docs
 }
+
+func TestColumnsAreCapped(t *testing.T) {
+	docs := make([]bson.D, maxColumns+50)
+	for i := range docs {
+		docs[i] = bson.D{{Key: fmt.Sprintf("user_%d", i), Value: i}}
+	}
+	docs[len(docs)-1] = append(docs[len(docs)-1], bson.E{Key: "_id", Value: 7})
+	m := New()
+	m.SetSize(60, 5)
+	m.SetDocs(docs)
+	if len(m.columns) != maxColumns+1 || m.columns[0] != "_id" {
+		t.Fatalf("%d columns, first %q", len(m.columns), m.columns[0])
+	}
+	if info := m.ColumnInfo(); !strings.HasSuffix(info, fmt.Sprintf("of %d+", maxColumns+1)) {
+		t.Errorf("column info = %q", info)
+	}
+	assertDimensions(t, m)
+	m.SetDocs(docs[:3])
+	if info := m.ColumnInfo(); info != "" {
+		t.Errorf("column info after a small page = %q", info)
+	}
+}
+
+func TestLongValuesAreCutOnce(t *testing.T) {
+	long := strings.Repeat("界x", 50_000)
+	m := New()
+	m.SetSize(200, 3)
+	m.SetDocs([]bson.D{{{Key: "s", Value: long}, {Key: "b", Value: primitive.Binary{Data: make([]byte, 50_000)}}}})
+	for _, c := range m.cells[0] {
+		if w := ansi.StringWidth(c.text); w > defaultMaxWidth || !strings.HasSuffix(c.text, "…") {
+			t.Errorf("cell keeps %d cells: …%q", w, c.text[max(0, len(c.text)-10):])
+		}
+	}
+	assertDimensions(t, m)
+}

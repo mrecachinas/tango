@@ -660,6 +660,28 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("live mode doesn't recount a filtered query on every tick", func(t *testing.T) {
+		ctx := context.Background()
+		e.openColl("big")
+		e.query(`{i: {$gte: 5}}`)
+		if err := e.db.RunCommand(ctx, bson.D{{Key: "profile", Value: 2}}).Err(); err != nil {
+			t.Skip("profiler unavailable:", err)
+		}
+		e.onUI(func() { s.LiveInterval = 100 * time.Millisecond; documents.StartLiveMode() })
+		e.pump(1500 * time.Millisecond)
+		e.onUI(func() { documents.StopLiveMode() })
+		e.idle()
+		_ = e.db.RunCommand(ctx, bson.D{{Key: "profile", Value: 0}}).Err()
+		finds, counts := e.count("system.profile", bson.D{{Key: "command.find", Value: "big"}}), e.count("system.profile", bson.D{{Key: "command.aggregate", Value: "big"}})
+		_ = e.db.Collection("system.profile").Drop(ctx)
+		if finds < 4 || counts > 1 {
+			t.Errorf("%d page loads ran %d counts", finds, counts)
+		}
+		if v := e.snap(); !v.TotalKnown || v.TotalDocs != 19995 {
+			t.Errorf("total = %d (known %v)", v.TotalDocs, v.TotalKnown)
+		}
+	})
+
 	t.Run("a failing live query doesn't take over the view", func(t *testing.T) {
 		e.openColl("a")
 		e.onUI(func() {
@@ -730,6 +752,20 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("keyset=%v total=%d", v.KeysetMode, v.TotalDocs)
 		}
 		e.query("")
+	})
+
+	t.Run("inserts don't shift the pages of a sorted query", func(t *testing.T) {
+		e.openColl("big")
+		e.query(`db.big.find({}).sort({i: -1})`)
+		_, _ = e.db.Collection("big").InsertOne(context.Background(), bson.D{{Key: "_id", Value: primitive.NewObjectIDFromTimestamp(time.Now().Add(time.Hour))}, {Key: "i", Value: int32(99999)}})
+		e.onUI(func() { documents.NextPage() })
+		e.idle()
+		if i, _ := mjson.Get(e.snap().CurrentDocs[0], "i"); i != int32(19999-state.PageSize) {
+			t.Errorf("page 2 starts at i=%v", i)
+		}
+		_, _ = e.db.Collection("big").DeleteOne(context.Background(), bson.D{{Key: "i", Value: int32(99999)}})
+		e.query("")
+		e.query(":sort")
 	})
 
 	t.Run("projection applies on the keyset path", func(t *testing.T) {
@@ -838,13 +874,13 @@ func TestEndToEnd(t *testing.T) {
 		}
 		e.key("esc", 0)
 
-		// E explains the page as the list fetched it: the snapshot cap on _id
-		// makes the planner walk the _id index and filter i after fetching.
+		// E explains the page as the list fetched it. The first page runs the
+		// filter alone, so the advice is about the user's query.
 		e.query(`{i: 7}`)
 		e.key("rune", 'E')
 		e.waitFor("explain current", func() bool { return s.View == "detail" && strings.HasPrefix(s.DetailTitle, "Explain") })
 		text = detailText()
-		for _, want := range []string{"executionStats", `"$not": {"$gt"`, "IXSCAN _id_", "20,000:1"} {
+		for _, want := range []string{"executionStats", `db.big.find({"i": 7}).limit(`, "COLLSCAN", `db.big.createIndex({"i": 1})`} {
 			if !strings.Contains(text, want) {
 				t.Errorf("E report lacks %q:\n%s", want, text)
 			}

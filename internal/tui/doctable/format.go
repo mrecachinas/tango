@@ -15,6 +15,10 @@ import (
 	"github.com/mrecachinas/tango/internal/theme"
 )
 
+// maxCellText is how many characters of a value a cell keeps. Columns are
+// far narrower; the rest is only visible in the document view.
+const maxCellText = 256
+
 type cell struct {
 	text    string
 	kind    mjson.Kind
@@ -74,7 +78,7 @@ func formatCell(value any, present, midnight bool) cell {
 	case primitive.ObjectID:
 		c.text, c.kind = "…"+v.Hex()[17:], mjson.Helper
 	case string:
-		c.text = escapeControls(v)
+		c.text = escapeControls(theme.Clip(v, maxCellText))
 	case bool:
 		c.text, c.kind = strconv.FormatBool(v), mjson.Bool
 	case nil, primitive.Null:
@@ -87,7 +91,7 @@ func formatCell(value any, present, midnight bool) cell {
 		c.text, c.kind, c.numeric = v.String(), mjson.Number, true
 	default:
 		tokens := mjson.Tokens(value, false)
-		c.text = escapeControls(mjson.Join(tokens))
+		c.text = escapeControls(theme.Clip(mjson.Join(tokens), maxCellText))
 		if len(tokens) > 0 {
 			c.kind = tokens[0].Kind
 		}

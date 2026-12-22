@@ -8,10 +8,16 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-const maxFlattenKeys = 6
+const (
+	maxFlattenKeys = 6
+	// maxColumns bounds the table for documents that use ids as field names,
+	// where every document would add its own columns. JSON rows show them all.
+	maxColumns = 200
+)
 
 type page struct {
 	columns []string
+	more    bool // fields beyond maxColumns were left out
 	rows    []map[string]any
 }
 
@@ -23,12 +29,16 @@ func derivePage(docs []bson.D) page {
 	for i, doc := range docs {
 		row := make(map[string]any, len(doc))
 		add := func(key string, value any) {
-			if _, exists := row[key]; !exists {
-				row[key] = value
-			}
 			if !seen[key] {
+				if len(p.columns) >= maxColumns && key != "_id" {
+					p.more = true
+					return
+				}
 				seen[key] = true
 				p.columns = append(p.columns, key)
+			}
+			if _, exists := row[key]; !exists {
+				row[key] = value
 			}
 		}
 		for _, e := range doc {

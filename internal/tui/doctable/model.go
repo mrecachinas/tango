@@ -6,6 +6,7 @@ package doctable
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -41,7 +42,8 @@ type Model struct {
 	columns       []string
 	widths        []int
 	cells         [][]cell
-	json          [][]mjson.Token
+	moreColumns   bool
+	json          [][]jsonToken
 	jsonWidths    []int
 	jsonOffsets   [][]int
 	jsonWidth     int
@@ -69,23 +71,30 @@ func (m *Model) SetSize(w, h int) {
 func (m *Model) SetDocs(docs []bson.D) {
 	m.docs = docs
 	p := derivePage(docs)
-	m.columns = p.columns
+	m.columns, m.moreColumns = p.columns, p.more
 	m.widths = make([]int, len(p.columns))
 	m.cells = make([][]cell, len(docs))
-	midnight := make([]bool, len(p.columns))
+	midnight, limits := make([]bool, len(p.columns)), make([]int, len(p.columns))
 	for j, column := range p.columns {
 		midnight[j] = dateOnly(p.rows, column)
-		m.widths[j] = ansi.StringWidth(escapeControls(column))
+		m.widths[j] = max(1, ansi.StringWidth(escapeControls(column)))
+		limits[j] = max(defaultMaxWidth, m.widths[j])
 	}
 	for i, row := range p.rows {
 		m.cells[i] = make([]cell, len(p.columns))
 		for j, column := range p.columns {
 			value, present := row[column]
 			c := formatCell(value, present, midnight[j])
+			if present {
+				// Cut to the widest the column can get now, so that drawing
+				// a frame doesn't measure long values again.
+				width := ansi.StringWidth(c.text)
+				if width > limits[j] {
+					c.text, width = ansi.Truncate(c.text, limits[j], "…"), limits[j]
+				}
+				m.widths[j] = max(m.widths[j], width)
+			}
 			m.cells[i][j] = c
-			header := ansi.StringWidth(escapeControls(column))
-			limit := max(defaultMaxWidth, header)
-			m.widths[j] = max(m.widths[j], min(limit, ansi.StringWidth(c.text)))
 		}
 	}
 	m.json, m.jsonWidths, m.jsonOffsets = nil, nil, nil
@@ -167,19 +176,24 @@ func (m *Model) visibleColumns() []visibleColumn {
 }
 
 // ColumnInfo reports the currently visible column range for pane chrome.
-// It is empty when every column fits or in JSON mode.
+// It is empty when every column fits or in JSON mode. A "+" after the total
+// means the page has more fields than the table shows.
 func (m *Model) ColumnInfo() string {
 	if m.mode != ModeTable || len(m.columns) == 0 {
 		return ""
 	}
 	visible := m.visibleColumns()
-	if len(visible) == len(m.columns) {
+	if len(visible) == len(m.columns) && !m.moreColumns {
 		return ""
 	}
-	if len(visible) == 0 {
-		return fmt.Sprintf("cols 0 of %d", len(m.columns))
+	total := strconv.Itoa(len(m.columns))
+	if m.moreColumns {
+		total += "+"
 	}
-	return fmt.Sprintf("cols %d–%d of %d", m.firstColumn+1, m.firstColumn+len(visible), len(m.columns))
+	if len(visible) == 0 {
+		return "cols 0 of " + total
+	}
+	return fmt.Sprintf("cols %d–%d of %s", m.firstColumn+1, m.firstColumn+len(visible), total)
 }
 
 func (m *Model) rowCount() int {
@@ -271,26 +285,45 @@ func (m *Model) scrollHorizontal(key string) {
 	m.firstColumn = max(0, min(m.firstColumn, len(m.columns)-1))
 }
 
+// jsonToken is a token with its width in cells, so that drawing a frame
+// doesn't measure long values again.
+type jsonToken struct {
+	text  string
+	kind  mjson.Kind
+	width int
+	ascii bool // one byte per cell
+}
+
 func (m *Model) cacheJSON() {
 	if m.json != nil {
 		return
 	}
-	m.json = make([][]mjson.Token, len(m.docs))
+	m.json = make([][]jsonToken, len(m.docs))
 	m.jsonWidths = make([]int, len(m.docs))
 	m.jsonOffsets = make([][]int, len(m.docs))
 	for i, doc := range m.docs {
-		tokens := mjson.Tokens(doc, false)
-		width := 0
-		for j := range tokens {
-			tokens[j].Text = escapeControls(tokens[j].Text)
-			width += ansi.StringWidth(tokens[j].Text)
+		raw := mjson.Tokens(doc, false)
+		tokens := make([]jsonToken, len(raw))
+		width, ascii := 0, true
+		for j, token := range raw {
+			t := jsonToken{text: escapeControls(token.Text), kind: token.Kind}
+			if t.ascii = isASCII(t.text); t.ascii {
+				t.width = len(t.text)
+			} else {
+				t.width, ascii = ansi.StringWidth(t.text), false
+			}
+			tokens[j] = t
+			width += t.width
 		}
 		m.json[i] = tokens
 		m.jsonWidths[i] = width
-		text := mjson.Join(tokens)
-		if !isASCII(text) {
+		if !ascii {
+			var text strings.Builder
+			for _, t := range tokens {
+				text.WriteString(t.text)
+			}
 			offsets := []int{0}
-			iterator := graphemes.FromString(text)
+			iterator := graphemes.FromString(text.String())
 			for iterator.Next() {
 				offsets = append(offsets, offsets[len(offsets)-1]+ansi.StringWidth(iterator.Value()))
 			}
@@ -300,6 +333,33 @@ func (m *Model) cacheJSON() {
 	}
 	m.updateJSONLimit()
 	m.clampJSONOffset()
+}
+
+// cut returns the text between two cell positions. It stops reading at right,
+// and leaves out a wide character that would cross it.
+func (t jsonToken) cut(left, right int) string {
+	if t.ascii {
+		return t.text[min(left, len(t.text)):min(right, len(t.text))]
+	}
+	start, position := -1, 0
+	iterator := graphemes.FromString(t.text)
+	for iterator.Next() {
+		width := ansi.StringWidth(iterator.Value())
+		if start < 0 && position >= left {
+			start = iterator.Start()
+		}
+		if position+width > right {
+			if start < 0 {
+				return ""
+			}
+			return t.text[start:iterator.Start()]
+		}
+		position += width
+	}
+	if start < 0 {
+		return ""
+	}
+	return t.text[start:]
 }
 
 func isASCII(s string) bool {
@@ -429,17 +489,13 @@ func (m *Model) renderJSON(index, width int, cursor bool, t *theme.Theme) string
 	end := offset + limit
 	var b strings.Builder
 	for _, token := range tokens {
-		size := ansi.StringWidth(token.Text)
-		next := position + size
+		next := position + token.width
 		if next <= offset {
 			position = next
 			continue
 		}
-		left, right := max(0, offset-position), min(size, end-position)
-		segment := ansi.Cut(token.Text, left, right)
-		// Cut can retain a wide grapheme that straddles the left boundary.
-		segment = ansi.Truncate(segment, min(limit-used, right-left), "")
-		b.WriteString(rowStyle(tokenStyle(t, token.Kind), cursor, t).Render(segment))
+		segment := token.cut(max(0, offset-position), end-position)
+		b.WriteString(rowStyle(tokenStyle(t, token.kind), cursor, t).Render(segment))
 		used += ansi.StringWidth(segment)
 		position = next
 		if position >= end {

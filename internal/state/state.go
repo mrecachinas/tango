@@ -145,12 +145,13 @@ type AppState struct {
 	PageStarts        []PageStart // keyset paging: exclusive lower-bound _id per page
 	KeysetMode        bool        // current page was loaded with keyset paging
 	NoKeyset          map[Namespace]bool
-	SnapshotID        interface{} // max _id at first load, for stable skip paging
+	SnapshotID        interface{} // max _id at first load of a sorted query, for stable skip paging
 	CountDirty        bool        // filter changed; TotalDocs must be recounted
 	TotalDocs         int64
 	TotalKnown        bool
 	TotalExact        bool // false when TotalDocs is an estimate
 	Counting          bool
+	CountStarted      time.Time // when the last count began
 
 	// Loaded documents and where they came from. Writes must target DocsNS,
 	// never CurrentDB/CurrentColl, and are refused unless allowed below.

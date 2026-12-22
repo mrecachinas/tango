@@ -4,7 +4,7 @@ package jsonview
 import (
 	"fmt"
 	"slices"
-	"strconv"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,34 +18,23 @@ import (
 	"github.com/mrecachinas/tango/internal/theme"
 )
 
-// Match contains rune offsets into the joined token text; End is exclusive.
-type Match struct{ Start, End int }
+// match is a byte range of the joined token text; end is exclusive.
+type match struct{ start, end int }
 
-type glyph struct {
-	text       string
-	start, end int
-	kind       mjson.Kind
-}
+// line is one screen row: a byte range of the text, without its newline.
+type line struct{ start, end int }
 
-type line struct {
-	glyphs []glyph
-	number int // Zero for a continuation of a soft-wrapped source line.
-}
-
+// Model keeps the text and where its rows begin. Rows are styled when drawn,
+// so a document costs little more memory than its text.
 type Model struct {
 	tokens        []mjson.Token
 	text          string
-	kinds         []mjson.Kind
-	lower         []rune
+	tokenEnds     []int // byte offset in text where each token ends
 	width, height int
 	offset        int
-	lineNumbers   bool
-	gutter        int
 	lines         []line
-	runeLines     []int
 	term          string
-	matches       []Match
-	matchIDs      []int
+	matches       []match
 	current       int
 }
 
@@ -68,24 +57,19 @@ func (m *Model) SetSize(w, h int) {
 	m.clamp()
 }
 
+// SetTokens replaces the content. The slice must not be modified afterwards.
 func (m *Model) SetTokens(tokens []mjson.Token) {
 	if slices.Equal(tokens, m.tokens) {
 		return
 	}
-	m.tokens = make([]mjson.Token, len(tokens))
-	m.kinds = nil
+	m.tokens = tokens
+	m.tokenEnds = make([]int, len(tokens))
+	var text strings.Builder
 	for i, tok := range tokens {
-		tok.Text = displayText(tok.Text)
-		m.tokens[i] = tok
-		for range []rune(tok.Text) {
-			m.kinds = append(m.kinds, tok.Kind)
-		}
+		text.WriteString(displayText(tok.Text))
+		m.tokenEnds[i] = text.Len()
 	}
-	m.text = mjson.Join(m.tokens)
-	m.lower = []rune(m.text)
-	for i, r := range m.lower {
-		m.lower[i] = unicode.ToLower(r)
-	}
+	m.text = text.String()
 	m.offset = 0
 	m.wrap()
 	m.find()
@@ -94,16 +78,6 @@ func (m *Model) SetTokens(tokens []mjson.Token) {
 func (m *Model) SetText(text string) {
 	m.SetTokens([]mjson.Token{{Kind: mjson.Text, Text: text}})
 }
-
-func (m *Model) SetLineNumbers(show bool) {
-	if m.lineNumbers != show {
-		m.lineNumbers = show
-		m.wrap()
-		m.clamp()
-	}
-}
-
-func (m *Model) ToggleLineNumbers() { m.SetLineNumbers(!m.lineNumbers) }
 
 func (m *Model) SetSearch(term string) {
 	if term == m.term {
@@ -114,35 +88,17 @@ func (m *Model) SetSearch(term string) {
 }
 
 func (m *Model) find() {
-	m.matches = findMatches(m.lower, m.term)
-	m.matchIDs = nil
+	m.matches = findMatches(m.text, m.term)
 	m.current = -1
-	if len(m.matches) == 0 {
-		return
+	if len(m.matches) > 0 {
+		m.current = 0
+		m.reveal()
 	}
-	m.matchIDs = make([]int, len(m.lower))
-	for i := range m.matchIDs {
-		m.matchIDs[i] = -1
-	}
-	for id, match := range m.matches {
-		for i := match.Start; i < match.End; i++ {
-			m.matchIDs[i] = id
-		}
-	}
-	m.current = 0
-	m.reveal()
 }
 
-// FindMatches finds non-overlapping, case-insensitive matches across token boundaries.
-func FindMatches(tokens []mjson.Token, term string) []Match {
-	hay := []rune(mjson.Join(tokens))
-	for i, r := range hay {
-		hay[i] = unicode.ToLower(r)
-	}
-	return findMatches(hay, term)
-}
-
-func findMatches(hay []rune, term string) []Match {
+// findMatches finds non-overlapping, case-insensitive matches, which may span
+// tokens.
+func findMatches(text, term string) []match {
 	needle := []rune(term)
 	if len(needle) == 0 {
 		return nil
@@ -161,18 +117,27 @@ func findMatches(hay []rune, term string) []Match {
 		}
 		failure[i] = j
 	}
-	var matches []Match
-	for i, j := 0, 0; i < len(hay); i++ {
-		for j > 0 && hay[i] != needle[j] {
+	var matches []match
+	j := 0
+	for i, r := range text {
+		r = unicode.ToLower(r)
+		for j > 0 && r != needle[j] {
 			j = failure[j-1]
 		}
-		if hay[i] == needle[j] {
+		if r == needle[j] {
 			j++
 		}
-		if j == len(needle) {
-			matches = append(matches, Match{Start: i + 1 - j, End: i + 1})
-			j = 0 // Match state/render.go's non-overlapping semantics.
+		if j < len(needle) {
+			continue
 		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		found := match{start: i + size, end: i + size}
+		for range needle {
+			_, size := utf8.DecodeLastRuneInString(text[:found.start])
+			found.start -= size
+		}
+		matches = append(matches, found)
+		j = 0
 	}
 	return matches
 }
@@ -255,10 +220,11 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 func (m *Model) clamp() { m.offset = min(max(0, m.offset), max(0, len(m.lines)-m.height)) }
 
 func (m *Model) reveal() {
-	if m.current < 0 || len(m.runeLines) == 0 {
+	if m.current < 0 || len(m.lines) == 0 {
 		return
 	}
-	row := m.runeLines[m.matches[m.current].Start]
+	start := m.matches[m.current].start
+	row := sort.Search(len(m.lines), func(i int) bool { return m.lines[i].start > start }) - 1
 	if row < m.offset {
 		m.offset = row
 	} else if row >= m.offset+m.height {
@@ -267,55 +233,53 @@ func (m *Model) reveal() {
 	m.clamp()
 }
 
+// nextGlyph reads the character at pos: its size in bytes, what to draw for it
+// at the given column, and how many cells that takes.
+func (m *Model) nextGlyph(pos, column int) (size int, shown string, cells int) {
+	shown = m.text[pos : pos+1]
+	if shown[0] >= utf8.RuneSelf || pos+1 < len(m.text) && m.text[pos+1] >= utf8.RuneSelf {
+		// Only non-ASCII text can combine several runes into one character.
+		shown, _, _, _ = uniseg.FirstGraphemeClusterInString(m.text[pos:], -1)
+	}
+	size = len(shown)
+	switch {
+	case shown == "\t":
+		cells = min(4-column%4, m.width)
+		shown = strings.Repeat(" ", cells)
+	case size == 1:
+		cells = 1
+	default:
+		cells = ansi.StringWidth(shown)
+		if cells > m.width {
+			shown, cells = "…", 1
+		}
+	}
+	return size, shown, cells
+}
+
 func (m *Model) wrap() {
 	m.lines = nil
-	m.runeLines = make([]int, len(m.lower))
-	m.gutter = 0
 	if m.width <= 0 {
 		return
 	}
-	if m.lineNumbers {
-		m.gutter = len(strconv.Itoa(strings.Count(m.text, "\n")+1)) + 1
-		if m.gutter >= m.width {
-			m.gutter = 0
-		}
-	}
-	w := m.width - m.gutter
-	m.lines = append(m.lines, line{number: 1})
-	graphemes := uniseg.NewGraphemes(m.text)
-	pos, col, number := 0, 0, 1
-	for graphemes.Next() {
-		text := graphemes.Str()
-		end := pos + utf8.RuneCountInString(text)
-		if text == "\n" {
-			m.runeLines[pos] = len(m.lines) - 1
-			number++
-			m.lines = append(m.lines, line{number: number})
-			col = 0
-			pos = end
+	start, column := 0, 0
+	for pos := 0; pos < len(m.text); {
+		if m.text[pos] == '\n' {
+			m.lines = append(m.lines, line{start, pos})
+			pos++
+			start, column = pos, 0
 			continue
 		}
-		if text == "\t" {
-			text = strings.Repeat(" ", min(4-col%4, w))
+		size, _, cells := m.nextGlyph(pos, column)
+		if column+cells > m.width {
+			m.lines = append(m.lines, line{start, pos})
+			start, column = pos, 0
+			continue // a tab's width depends on its column
 		}
-		cells := ansi.StringWidth(text)
-		if cells > w {
-			text, cells = "…", 1
-		}
-		if col+cells > w {
-			m.lines = append(m.lines, line{})
-			col = 0
-		}
-		last := len(m.lines) - 1
-		m.lines[last].glyphs = append(m.lines[last].glyphs, glyph{
-			text: text, start: pos, end: end, kind: m.kinds[pos],
-		})
-		for i := pos; i < end; i++ {
-			m.runeLines[i] = last
-		}
-		col += cells
-		pos = end
+		pos += size
+		column += cells
 	}
+	m.lines = append(m.lines, line{start, len(m.text)})
 }
 
 func (m *Model) View() string {
@@ -326,52 +290,56 @@ func (m *Model) View() string {
 	t := theme.Current()
 	for i := range rows {
 		if row := m.offset + i; row < len(m.lines) {
-			l := m.lines[row]
-			var b strings.Builder
-			if m.gutter > 0 {
-				n := ""
-				if l.number > 0 {
-					n = strconv.Itoa(l.number)
-				}
-				b.WriteString(t.Faint.Render(fmt.Sprintf("%*s ", m.gutter-1, n)))
-			}
-			// Group runs before styling instead of emitting an ANSI reset per rune.
-			var run strings.Builder
-			kind, match := mjson.Kind(255), -2
-			flush := func() {
-				if run.Len() == 0 {
-					return
-				}
-				style := tokenStyle(t, kind)
-				if match >= 0 {
-					style = t.MatchHL
-					if match == m.current {
-						style = style.Bold(true).Underline(true)
-					}
-				}
-				b.WriteString(style.Render(run.String()))
-				run.Reset()
-			}
-			for _, g := range l.glyphs {
-				id := -1
-				for p := g.start; p < g.end && m.matchIDs != nil; p++ {
-					if m.matchIDs[p] >= 0 {
-						id = m.matchIDs[p]
-						break
-					}
-				}
-				if g.kind != kind || id != match {
-					flush()
-					kind, match = g.kind, id
-				}
-				run.WriteString(g.text)
-			}
-			flush()
-			rows[i] = b.String()
+			rows[i] = m.renderLine(m.lines[row], t)
 		}
 		rows[i] = theme.FitWidth(rows[i], m.width)
 	}
 	return strings.Join(rows, "\n")
+}
+
+func (m *Model) renderLine(l line, t *theme.Theme) string {
+	var out, run strings.Builder
+	token := sort.SearchInts(m.tokenEnds, l.start+1)
+	next := sort.Search(len(m.matches), func(i int) bool { return m.matches[i].end > l.start })
+	// Group runs before styling instead of emitting an ANSI reset per character.
+	kind, id := mjson.Kind(255), -1
+	flush := func() {
+		if run.Len() == 0 {
+			return
+		}
+		style := tokenStyle(t, kind)
+		if id >= 0 {
+			style = t.MatchHL
+			if id == m.current {
+				style = style.Bold(true).Underline(true)
+			}
+		}
+		out.WriteString(style.Render(run.String()))
+		run.Reset()
+	}
+	column := 0
+	for pos := l.start; pos < l.end; {
+		size, shown, cells := m.nextGlyph(pos, column)
+		for m.tokenEnds[token] <= pos {
+			token++
+		}
+		for next < len(m.matches) && m.matches[next].end <= pos {
+			next++
+		}
+		hit := -1
+		if next < len(m.matches) && m.matches[next].start < pos+size {
+			hit = next
+		}
+		if k := m.tokens[token].Kind; k != kind || hit != id {
+			flush()
+			kind, id = k, hit
+		}
+		run.WriteString(shown)
+		pos += size
+		column += cells
+	}
+	flush()
+	return out.String()
 }
 
 func tokenStyle(t *theme.Theme, kind mjson.Kind) lipgloss.Style {
@@ -411,9 +379,13 @@ func tokenStyle(t *theme.Theme, kind mjson.Kind) lipgloss.Style {
 
 // displayText prevents plain message/error text from injecting terminal controls.
 func displayText(text string) string {
+	unsafe := func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }
+	if !strings.ContainsFunc(text, unsafe) {
+		return text
+	}
 	var b strings.Builder
 	for _, r := range text {
-		if (r < ' ' && r != '\n' && r != '\t') || r == 0x7f {
+		if unsafe(r) {
 			fmt.Fprintf(&b, "\\x%02x", r)
 		} else {
 			b.WriteRune(r)
