@@ -466,7 +466,11 @@ func Assess(p *Plan, op *Op, indexSpecs []bson.D) Analysis {
 				}
 			case st.Name == "IXSCAN":
 				bounds := getDoc(st.Spec, "indexBounds")
-				if len(bounds) > 0 && unbounded(toArr(bounds[0].Value)) {
+				switch {
+				case len(bounds) == 0 || !unbounded(toArr(bounds[0].Value)):
+				case op != nil && len(op.Filter) == 0:
+					add(Info, "Index %s is read in order without bounds — expected for an unfiltered query.", st.indexName())
+				default:
 					fullScan, needIndex = true, true
 					add(Warn, "Index %s is scanned end to end: there are no bounds on its leading field %q, so it likely only supplies sort order.",
 						st.indexName(), bounds[0].Key)

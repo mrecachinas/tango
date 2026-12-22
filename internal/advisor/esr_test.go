@@ -1,6 +1,7 @@
 package advisor
 
 import (
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -41,6 +42,10 @@ func TestSuggest(t *testing.T) {
 		{"_id equality skipped", `{_id: 5, a: 1}`, ``, nil},
 		{"sort only", ``, `{created: -1}`, []string{`{"created": -1}`}},
 		{"nothing", `{}`, ``, nil},
+		{"elemMatch on fields", `{items: {$elemMatch: {qty: {$gt: 1}, sku: "a"}}, s: 1}`, ``, []string{`{"items.sku": 1, "s": 1, "items.qty": 1}`}},
+		{"nested elemMatch", `{a: {$elemMatch: {b: {$elemMatch: {c: 1}}}}}`, ``, []string{`{"a.b.c": 1}`}},
+		{"elemMatch and", `{items: {$elemMatch: {$and: [{sku: 1}, {qty: 2}]}}}`, ``, []string{`{"items.sku": 1, "items.qty": 1}`}},
+		{"elemMatch on values", `{tags: {$elemMatch: {$gt: 1, $lt: 5}}, s: 1}`, ``, []string{`{"s": 1, "tags": 1}`}},
 		{"where only", `{$where: "1"}`, ``, nil},
 		{"text score sort ignored", `{a: 1}`, `{score: {$meta: "textScore"}}`, []string{`{"a": 1}`}},
 		{"or inside and", `{$and: [{$or: [{a: 1}, {b: 2}]}]}`, ``, []string{`{"a": 1}`, `{"b": 1}`}},
@@ -79,6 +84,15 @@ func TestSuggestNotes(t *testing.T) {
 	s = Suggest(doc(t, `{a: 1, b: {$gt: 1}, c: {$ne: 2}}`), doc(t, `{d: -1}`))
 	if got := s[0].Rationale(); got != "equality a → sort d ↓ → range b → then c (low selectivity)" {
 		t.Fatalf("rationale %q", got)
+	}
+}
+
+func TestRecommendationNotesEndOnce(t *testing.T) {
+	op := Op{Kind: "find", Coll: "c", Filter: doc(t, `{a: 1, $nor: [{b: 1}], loc: {$near: [1, 2]}}`)}
+	st := ShapeStat{ID: "Q1", Op: op, Count: 1, Docs: 5000, CollScan: true}
+	recs := shapeRecs([]ShapeStat{st}, map[string][]Index{"c": {}})
+	if len(recs) != 1 || strings.Contains(recs[0].Detail, "..") || !strings.HasSuffix(recs[0].Detail, "2dsphere/2d index.") {
+		t.Errorf("recommendations: %+v", recs)
 	}
 }
 

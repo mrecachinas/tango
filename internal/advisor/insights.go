@@ -377,7 +377,7 @@ func shapeRecs(shapes []ShapeStat, indexes map[string][]Index) []Recommendation 
 				detail += fmt.Sprintf(" It extends %s, which can be dropped once this is built.", s.Extends)
 			}
 			for _, n := range s.Notes {
-				detail += " " + n + "."
+				detail += " " + n
 			}
 			missing[key] = len(recs)
 			recs = append(recs, Recommendation{
