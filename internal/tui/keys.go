@@ -3,10 +3,10 @@ package tui
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"tango/internal/documents"
-	"tango/internal/query"
-	"tango/internal/state"
-	"tango/internal/tui/prompt"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/query"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/prompt"
 )
 
 func (m *Model) key(key tea.KeyPressMsg) tea.Cmd {

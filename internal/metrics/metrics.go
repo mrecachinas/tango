@@ -10,7 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 const (

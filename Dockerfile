@@ -1,4 +1,4 @@
-FROM golang:1.24-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -6,7 +6,7 @@ COPY . .
 ARG VERSION=dev
 ARG COMMIT=unknown
 RUN CGO_ENABLED=0 go build \
-    -ldflags "-s -w -X tango/internal/version.Version=${VERSION} -X tango/internal/version.Commit=${COMMIT}" \
+    -ldflags "-s -w -X github.com/mrecachinas/tango/internal/version.Version=${VERSION} -X github.com/mrecachinas/tango/internal/version.Commit=${COMMIT}" \
     -o /tango ./cmd/tango
 
 FROM scratch

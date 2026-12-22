@@ -17,14 +17,14 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/mjson"
-	"tango/internal/state"
-	"tango/internal/theme"
-	"tango/internal/tui/doctable"
-	"tango/internal/tui/palette"
-	"tango/internal/tui/prompt"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/tui/doctable"
+	"github.com/mrecachinas/tango/internal/tui/palette"
+	"github.com/mrecachinas/tango/internal/tui/prompt"
 )
 
 func testModel(t *testing.T) *Model {

@@ -7,7 +7,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func TestStatsSectionsKeepTypedLayoutAndCounts(t *testing.T) {

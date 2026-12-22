@@ -12,7 +12,7 @@ import (
 	"github.com/rivo/uniseg"
 	"github.com/sahilm/fuzzy"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Kind string

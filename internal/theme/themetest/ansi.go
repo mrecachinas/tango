@@ -9,7 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 var sgr = regexp.MustCompile(`\x1b\[([0-9;:]*)m`)

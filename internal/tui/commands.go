@@ -1,9 +1,9 @@
 package tui
 
 import (
-	"tango/internal/state"
-	"tango/internal/tui/overlay"
-	"tango/internal/tui/palette"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/overlay"
+	"github.com/mrecachinas/tango/internal/tui/palette"
 )
 
 func (m *Model) commands() []palette.Item {

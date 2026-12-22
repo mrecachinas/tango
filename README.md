@@ -260,8 +260,9 @@ make test-e2e   # drives the root model against a throwaway MongoDB in Docker
 
 The end-to-end suite pumps Bubble Tea commands and `ApplyMsg` closures directly,
 without a terminal, and is skipped unless `TANGO_E2E_MONGO_URI` is set.
-`make test-e2e` requires Docker; replica-set initialization runs `mongosh` inside
-the `mongo:7` container, so no host `mongosh` installation is needed.
+`make test-e2e` requires Docker; replica-set initialization runs inside the container,
+so no host `mongosh` installation is needed. It uses MongoDB 7 by default; pick another
+version with `make test-e2e E2E_MONGO=8`. CI runs 4.4, 7 and 8.
 
 To use an existing replica set instead of starting Docker:
 

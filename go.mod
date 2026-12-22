@@ -1,4 +1,4 @@
-module tango
+module github.com/mrecachinas/tango
 
 go 1.26.0
 

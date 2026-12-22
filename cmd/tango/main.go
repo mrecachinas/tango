@@ -11,14 +11,14 @@ import (
 	flag "github.com/spf13/pflag"
 	"golang.org/x/term"
 
-	"tango/internal/config"
-	"tango/internal/db"
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/state"
-	"tango/internal/theme"
-	"tango/internal/tui"
-	"tango/internal/version"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/db"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/tui"
+	"github.com/mrecachinas/tango/internal/version"
 )
 
 func fatalf(format string, args ...interface{}) {

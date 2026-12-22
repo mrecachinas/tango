@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 func TestSparklineEmptySingleFlatAndZero(t *testing.T) {

@@ -7,8 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/state"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 func TestStatsViewportStylesAlignmentAndTruncation(t *testing.T) {

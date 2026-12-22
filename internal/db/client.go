@@ -14,8 +14,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/mongo/readpref"
 
-	"tango/internal/config"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 // ClientOptions builds driver options from cfg. A URI, when set, takes

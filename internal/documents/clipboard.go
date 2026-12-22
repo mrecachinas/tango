@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 // CopyToClipboard copies the content of the detail view (the expanded

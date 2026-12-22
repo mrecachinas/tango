@@ -9,8 +9,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"os/exec"
 
-	"tango/internal/config"
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 var PageSize = 50

@@ -5,7 +5,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 func doc(t *testing.T, s string) bson.D {

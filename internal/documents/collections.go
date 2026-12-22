@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func DropCollectionConfirm() {

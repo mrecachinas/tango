@@ -5,7 +5,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 func TestCurrentDocIgnoresHiddenListCursorOutsideDocumentViews(t *testing.T) {

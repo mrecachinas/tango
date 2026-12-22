@@ -7,7 +7,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 func loadFixtures(t *testing.T, version string) bson.D {

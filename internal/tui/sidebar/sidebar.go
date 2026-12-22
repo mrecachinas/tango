@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type Entry struct {

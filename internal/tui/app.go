@@ -11,17 +11,17 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/query"
-	"tango/internal/state"
-	"tango/internal/tui/chrome"
-	"tango/internal/tui/doctable"
-	"tango/internal/tui/jsontree"
-	"tango/internal/tui/jsonview"
-	"tango/internal/tui/overlay"
-	"tango/internal/tui/palette"
-	"tango/internal/tui/prompt"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/query"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/chrome"
+	"github.com/mrecachinas/tango/internal/tui/doctable"
+	"github.com/mrecachinas/tango/internal/tui/jsontree"
+	"github.com/mrecachinas/tango/internal/tui/jsonview"
+	"github.com/mrecachinas/tango/internal/tui/overlay"
+	"github.com/mrecachinas/tango/internal/tui/palette"
+	"github.com/mrecachinas/tango/internal/tui/prompt"
 )
 
 type Model struct {

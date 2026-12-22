@@ -14,8 +14,8 @@ import (
 	"github.com/clipperhouse/uax29/v2/graphemes"
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 // Mode determines the document representation.

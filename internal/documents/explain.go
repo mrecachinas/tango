@@ -7,8 +7,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/advisor"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/advisor"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 // Explain runs explain for op in db and shows the analysis in the detail view.

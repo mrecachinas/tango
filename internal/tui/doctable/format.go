@@ -11,8 +11,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 type cell struct {

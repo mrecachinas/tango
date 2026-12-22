@@ -10,11 +10,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
-	"tango/internal/mjson"
-	"tango/internal/state"
-	"tango/internal/theme"
-	"tango/internal/tui/chrome"
-	"tango/internal/tui/overlay"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/tui/chrome"
+	"github.com/mrecachinas/tango/internal/tui/overlay"
 )
 
 func (m *Model) showSidebar() bool {

@@ -7,8 +7,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"tango/internal/metrics"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 const miniSparkWidth = 8

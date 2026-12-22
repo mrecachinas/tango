@@ -24,14 +24,14 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
-	"tango/internal/config"
-	"tango/internal/db"
-	"tango/internal/documents"
-	"tango/internal/metrics"
-	"tango/internal/mjson"
-	"tango/internal/query"
-	"tango/internal/state"
-	"tango/internal/tui"
+	"github.com/mrecachinas/tango/internal/config"
+	"github.com/mrecachinas/tango/internal/db"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/metrics"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/query"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui"
 )
 
 type env struct {

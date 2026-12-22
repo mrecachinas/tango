@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/mjson"
-	"tango/internal/theme"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/theme"
 )
 
 func key(code rune, text string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code, Text: text} }

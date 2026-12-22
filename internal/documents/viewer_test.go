@@ -8,8 +8,8 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/charmbracelet/x/ansi"
-	"tango/internal/state"
-	"tango/internal/tui/jsontree"
+	"github.com/mrecachinas/tango/internal/state"
+	"github.com/mrecachinas/tango/internal/tui/jsontree"
 )
 
 var users = state.Namespace{DB: "app", Coll: "users"}

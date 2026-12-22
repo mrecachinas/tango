@@ -6,10 +6,10 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 
-	"tango/internal/advisor"
-	"tango/internal/documents"
-	"tango/internal/mjson"
-	"tango/internal/state"
+	"github.com/mrecachinas/tango/internal/advisor"
+	"github.com/mrecachinas/tango/internal/documents"
+	"github.com/mrecachinas/tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/state"
 )
 
 var verbosities = map[string]string{

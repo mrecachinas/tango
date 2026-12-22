@@ -3,7 +3,7 @@ package state
 import (
 	"time"
 
-	"tango/internal/mjson"
+	"github.com/mrecachinas/tango/internal/mjson"
 )
 
 type loadingEntry struct {
